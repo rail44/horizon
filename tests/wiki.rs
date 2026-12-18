@@ -22,20 +22,13 @@ use keyboard_types::{Key, NamedKey};
 mod support;
 use support::OnTheShell;
 
-struct Scratch(PathBuf);
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 struct Opened {
-    _scratch: Scratch,
     project: PathBuf,
     store: Store,
     app: App,
     shell: Shell,
+    /// The test's own directory, dropped after the app and the shell.
+    _scratch: tempfile::TempDir,
 }
 
 const PAGE: &str = "---\ntitle: Sandbox\nstatus: draft\n---\n\
@@ -43,32 +36,26 @@ The **helper** runs `nono` first.\n\n\
 Then the agent, see [the other page](other.md).\n\n\
 - one item\n- another item\n";
 
-fn open(name: &str) -> Opened {
-    open_at(name, 900)
+fn open() -> Opened {
+    open_at(900)
 }
 
-fn open_at(name: &str, width: u32) -> Opened {
-    open_with(name, width, None)
+fn open_at(width: u32) -> Opened {
+    open_with(width, None)
 }
 
 /// A shell `width` wide with the wiki and the agent's extension, over a project
 /// (a repository) with a wiki of two pages, and a wiki pane on the page
 /// `sandbox`: 900 has room for a margin beside the text, 500 has not.
 /// With `agent`, the agent extension's sessions are that program's.
-fn open_with(name: &str, width: u32, agent: Option<PathBuf>) -> Opened {
-    open_in(name, width, agent, horizon_config::RawConfig::default())
+fn open_with(width: u32, agent: Option<PathBuf>) -> Opened {
+    open_in(width, agent, horizon_config::RawConfig::default())
 }
 
 /// [`open_with`], the shell read from `config`.
-fn open_in(
-    name: &str,
-    width: u32,
-    agent: Option<PathBuf>,
-    config: horizon_config::RawConfig,
-) -> Opened {
-    let scratch =
-        Scratch(std::env::temp_dir().join(format!("hzb-wiki-{name}-{}", std::process::id())));
-    let project = scratch.0.join("project");
+fn open_in(width: u32, agent: Option<PathBuf>, config: horizon_config::RawConfig) -> Opened {
+    let scratch = support::scratch();
+    let project = scratch.path().join("project");
     std::fs::create_dir_all(&project).unwrap();
     // (Git's own variables, set where the tests run from a hook of git's,
     // would name another repository than the one made here.)
@@ -80,7 +67,7 @@ fn open_in(
     }
     // A data home of the test's own: the shell lends the extension the
     // wiki in it, and tells it where that is.
-    unsafe { std::env::set_var("HORIZON_DATA_HOME", scratch.0.join("data")) };
+    unsafe { std::env::set_var("HORIZON_DATA_HOME", scratch.path().join("data")) };
     let made = std::process::Command::new("git")
         .args(["init", "-q"])
         .current_dir(&project)
@@ -126,11 +113,11 @@ fn open_in(
         },
     );
     let opened = Opened {
-        _scratch: scratch,
         project,
         store,
         app,
         shell,
+        _scratch: scratch,
     };
     // (The extensions are read once the shell is drawn.)
     opened.until("the extensions", || opened.shell.extensions_read());
@@ -262,7 +249,7 @@ impl Opened {
 
 #[test]
 fn a_page_is_asked_for_by_its_name_from_its_project() {
-    let opened = open("asked");
+    let opened = open();
     let tabs = |opened: &Opened| opened.model(Workspace::tab_count);
     assert_eq!(tabs(&opened), 2);
     // The tab is named for the page's file, which is what the pane keeps.
@@ -295,7 +282,7 @@ fn a_page_is_asked_for_by_its_name_from_its_project() {
 
 #[test]
 fn a_page_is_its_header_and_its_blocks() {
-    let opened = open("page");
+    let opened = open();
     assert_eq!(opened.text_of(opened.all("heading")[0]), "Sandbox");
     // The front matter's other fields, as chips.
     assert_eq!(opened.text_of(opened.all("fields")[0]), "status draft");
@@ -329,7 +316,7 @@ fn a_page_is_its_header_and_its_blocks() {
 /// on the cursor's pane: `back` goes back as the key does.
 #[test]
 fn the_pages_command_by_its_name_goes_back_as_the_key_does() {
-    let opened = open("back-command");
+    let opened = open();
     opened.click(opened.all("link")[0]);
     opened.until("the other page", || opened.text().contains("Another page."));
     opened.until("the page kept", || opened.kept().1.contains("other.md"));
@@ -346,7 +333,7 @@ fn the_pages_command_by_its_name_goes_back_as_the_key_does() {
 fn a_posts_age_is_shown_as_it_was_written() {
     use horizon_wiki::annotation::{Agent, Annotation, format_utc, markdown_body};
 
-    let opened = open("age");
+    let opened = open();
     opened.a_thread_on_helper();
     let page = horizon_wiki::page::page_id(&opened.store.read_page("sandbox").unwrap()).unwrap();
     let root = opened.threads()[0].root.id.clone();
@@ -403,7 +390,7 @@ impl Opened {
 /// after the block, and `c` takes it, with the passage quoted.
 #[test]
 fn a_selected_passage_is_offered_a_comment() {
-    let opened = open("offer");
+    let opened = open();
     opened.commenting();
     assert!(opened.text_of(opened.all("new")[0]).contains("“helper”"));
 }
@@ -413,7 +400,7 @@ fn a_selected_passage_is_offered_a_comment() {
 /// still reads as it did around the mark.
 #[test]
 fn a_comment_sent_starts_a_thread_on_the_passage() {
-    let opened = open("thread");
+    let opened = open();
     opened.a_thread_on_helper();
     assert!(opened.all("new").is_empty());
     assert_eq!(opened.threads().len(), 1);
@@ -433,7 +420,7 @@ fn a_comment_sent_starts_a_thread_on_the_passage() {
 fn a_comment_sent_twice_at_once_is_written_once() {
     use horizon_ui::blitz_traits::events::{BlitzKeyEvent, KeyState, UiEventData};
 
-    let opened = open("twice");
+    let opened = open();
     opened.commenting();
     opened.commit("Which helper?");
     for _ in 0..2 {
@@ -457,7 +444,7 @@ fn a_comment_sent_twice_at_once_is_written_once() {
 /// with the block its passage is in.
 #[test]
 fn a_thread_is_beside_its_block_where_the_pane_has_a_margin() {
-    let opened = open("beside");
+    let opened = open();
     opened.a_thread_on_helper();
     opened.until("the thread beside its block", || {
         let (block, card) = (
@@ -472,7 +459,7 @@ fn a_thread_is_beside_its_block_where_the_pane_has_a_margin() {
 /// what is sent from it is a reply.
 #[test]
 fn a_threads_head_shuts_and_opens_it_and_what_is_sent_from_it_is_a_reply() {
-    let opened = open("reply");
+    let opened = open();
     opened.a_thread_on_helper();
     opened.thread_opened_again();
     opened.commit("The supervised one.");
@@ -491,7 +478,7 @@ fn a_threads_head_shuts_and_opens_it_and_what_is_sent_from_it_is_a_reply() {
 /// which the view sees by the file.
 #[test]
 fn a_comment_being_answered_is_shown_so() {
-    let opened = open("replying");
+    let opened = open();
     opened.a_thread_on_helper();
     let id = opened.threads()[0].root.id.clone();
     opened.store.write_replying(&[id].into()).unwrap();
@@ -503,7 +490,7 @@ fn a_comment_being_answered_is_shown_so() {
 /// Escape leaves a thread's field.
 #[test]
 fn escape_leaves_a_threads_field() {
-    let opened = open("escape");
+    let opened = open();
     opened.a_thread_on_helper();
     opened.thread_opened_again();
     opened.key(Key::Named(NamedKey::Escape));
@@ -514,7 +501,7 @@ fn escape_leaves_a_threads_field() {
 /// elements a paragraph's text is in (bold, code) and in a list's item.
 #[test]
 fn a_selection_is_read_as_the_text_it_covers_across_bold_and_code() {
-    let opened = open("across");
+    let opened = open();
     // "helper runs no": from inside the bold to inside the code.
     let root = opened.text_root(0);
     select(&opened.app, (root, 4), (root, 18));
@@ -532,7 +519,7 @@ fn a_selection_is_read_as_the_text_it_covers_across_bold_and_code() {
 
 #[test]
 fn a_selection_in_a_lists_item_is_read_as_its_text() {
-    let opened = open("item");
+    let opened = open();
     // The element the second item's text is laid out in.
     let item = {
         let block = opened.all("block")[3];
@@ -571,7 +558,7 @@ fn a_comment_is_answered_by_the_threads_agent_session() {
         "no {}: run `cargo build --workspace` first",
         program.display()
     );
-    let opened = open_with("answered", 900, Some(program));
+    let opened = open_with(900, Some(program));
     opened.comment_on("helper", "Which helper?");
 
     // The thread's session is started through the agent extension, and
@@ -606,7 +593,7 @@ fn a_comment_is_answered_by_the_threads_agent_session() {
 
 #[test]
 fn threads_in_the_margin_do_not_cover_each_other() {
-    let opened = open("margin");
+    let opened = open();
     // Two threads on the same block.
     opened.comment_on("helper", "Which helper?");
     opened.comment_on("nono", "Why first?");
@@ -627,7 +614,7 @@ fn threads_in_the_margin_do_not_cover_each_other() {
 
 #[test]
 fn a_narrow_pane_has_its_threads_in_the_text() {
-    let opened = open_at("narrow", 500);
+    let opened = open_at(500);
     opened.comment_on("helper", "Which helper?");
     assert!(opened.all("aside").is_empty());
     let (block, card) = (
@@ -649,8 +636,8 @@ impl Opened {
 }
 
 /// The wiki with its comments in a dialog.
-fn in_the_dialog_layout(name: &str) -> Opened {
-    let opened = open(name);
+fn in_the_dialog_layout() -> Opened {
+    let opened = open();
     opened.other_layout("Comments in the margin");
     opened
 }
@@ -658,7 +645,7 @@ fn in_the_dialog_layout(name: &str) -> Opened {
 /// The header's button goes to the other layout, and says the way back.
 #[test]
 fn the_headers_button_goes_to_the_other_layout_and_says_the_way_back() {
-    let opened = open("layout");
+    let opened = open();
     assert_eq!(
         opened.text_of(opened.all("layout")[0]),
         "Comments in a dialog"
@@ -671,7 +658,7 @@ fn the_headers_button_goes_to_the_other_layout_and_says_the_way_back() {
 /// and not beside it.
 #[test]
 fn the_dialog_keeps_a_new_thread_open() {
-    let opened = in_the_dialog_layout("dialog");
+    let opened = in_the_dialog_layout();
     opened.comment_on("helper", "Which helper?");
     opened.until("the dialog", || opened.all("dialog").len() == 1);
     let dialog = opened.all("dialog");
@@ -697,7 +684,7 @@ impl Opened {
 /// A reply goes to the thread, and shows in the dialog.
 #[test]
 fn a_reply_in_the_dialog_goes_to_the_thread() {
-    let opened = in_the_dialog_layout("dialog-reply");
+    let opened = in_the_dialog_layout();
     opened.replied_in_the_dialog();
     assert_eq!(opened.threads()[0].replies[0].body.value, "And why?");
 }
@@ -705,7 +692,7 @@ fn a_reply_in_the_dialog_goes_to_the_thread() {
 /// `Close` leaves nothing open, and the thread's head opens it again.
 #[test]
 fn close_leaves_nothing_open_and_a_threads_head_opens_the_dialog_again() {
-    let opened = in_the_dialog_layout("dialog-close");
+    let opened = in_the_dialog_layout();
     opened.comment_on("helper", "Which helper?");
     opened.until("the dialog", || opened.all("dialog").len() == 1);
     opened.click(opened.close_of_the_dialog());
@@ -722,7 +709,7 @@ fn close_leaves_nothing_open_and_a_threads_head_opens_the_dialog_again() {
 /// head shuts it and opens it on its field.
 #[test]
 fn back_in_the_margin_a_thread_is_open_as_it_was_left() {
-    let opened = in_the_dialog_layout("dialog-back");
+    let opened = in_the_dialog_layout();
     opened.replied_in_the_dialog();
     opened.click(opened.close_of_the_dialog());
     opened.until("the dialog closed", || opened.all("dialog").is_empty());
@@ -743,7 +730,7 @@ fn back_in_the_margin_a_thread_is_open_as_it_was_left() {
 fn threads_move_between_the_margin_and_the_text_as_the_pane_is_resized() {
     use horizon_ui::blitz_traits::shell::{ColorScheme, Viewport};
 
-    let opened = open("resized");
+    let opened = open();
     opened.comment_on("helper", "Which helper?");
     opened.comment_on("nono", "Why first?");
     let resize = |width: u32| {
@@ -768,7 +755,7 @@ fn threads_move_between_the_margin_and_the_text_as_the_pane_is_resized() {
 
 #[test]
 fn a_thread_gone_to_by_its_key_has_its_passage_brought_into_view() {
-    let opened = open("reveal");
+    let opened = open();
     let filler: String = (1..=40)
         .map(|number| format!("Paragraph {number} of what follows.\n\n"))
         .collect();
@@ -801,7 +788,7 @@ fn a_thread_gone_to_by_its_key_has_its_passage_brought_into_view() {
 fn paint_a_thread() {
     use horizon_wiki::annotation::{Agent, Annotation, markdown_body};
     let out = std::env::var("HORIZON_WIKI_OUT").expect("HORIZON_WIKI_OUT");
-    let opened = open_in("paint", 900, None, horizon_config::load().clone());
+    let opened = open_in(900, None, horizon_config::load().clone());
     opened.a_thread_on_helper();
     let page = horizon_wiki::page::page_id(&opened.store.read_page("sandbox").unwrap()).unwrap();
     let root = opened.threads()[0].root.id.clone();

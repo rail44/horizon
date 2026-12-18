@@ -22,21 +22,14 @@ use keyboard_types::{Key, NamedKey};
 mod support;
 use support::OnTheShell;
 
-struct Scratch(PathBuf);
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 struct Opened {
-    _scratch: Scratch,
     project: PathBuf,
     /// The project's store, as another writer writes it.
     store: Store,
     app: App,
     shell: Shell,
+    /// The test's own directory, dropped after the app and the shell.
+    _scratch: tempfile::TempDir,
 }
 
 fn item(id: u64, title: &str, rank: &str, parent: Option<u64>, status: &str) -> Item {
@@ -100,15 +93,14 @@ fn thread() -> Vec<Item> {
 
 /// A shell `width` wide with the board, the one extension these use, over a project
 /// (a repository) whose board holds `items`.
-fn open(name: &str, items: Vec<Item>, width: u32) -> Opened {
-    open_in(name, items, width, horizon_config::RawConfig::default())
+fn open(items: Vec<Item>, width: u32) -> Opened {
+    open_in(items, width, horizon_config::RawConfig::default())
 }
 
 /// [`open`], the shell read from `config`.
-fn open_in(name: &str, items: Vec<Item>, width: u32, config: horizon_config::RawConfig) -> Opened {
-    let scratch =
-        Scratch(std::env::temp_dir().join(format!("hzb-board-{name}-{}", std::process::id())));
-    let project = scratch.0.join("project");
+fn open_in(items: Vec<Item>, width: u32, config: horizon_config::RawConfig) -> Opened {
+    let scratch = support::scratch();
+    let project = scratch.path().join("project");
     std::fs::create_dir_all(&project).unwrap();
     // (Git's own variables, set where the tests run from a hook of git's,
     // would name another repository than the one made here.)
@@ -120,7 +112,7 @@ fn open_in(name: &str, items: Vec<Item>, width: u32, config: horizon_config::Raw
     }
     // A data home of the test's own: the shell lends the extension the
     // boards in it, and tells it where that is.
-    let data = scratch.0.join("data");
+    let data = scratch.path().join("data");
     unsafe { std::env::set_var("HORIZON_DATA_HOME", &data) };
     let made = std::process::Command::new("git")
         .args(["init", "-q"])
@@ -151,11 +143,11 @@ fn open_in(name: &str, items: Vec<Item>, width: u32, config: horizon_config::Raw
         },
     );
     let opened = Opened {
-        _scratch: scratch,
         project,
         store: Store::own(events),
         app,
         shell,
+        _scratch: scratch,
     };
     // (The extensions are read once the shell is drawn.)
     opened.until("the extensions", || opened.shell.extensions_read());
@@ -163,8 +155,8 @@ fn open_in(name: &str, items: Vec<Item>, width: u32, config: horizon_config::Raw
 }
 
 /// [`open`], with the list in a pane of its own.
-fn list(name: &str, items: Vec<Item>) -> Opened {
-    let opened = open(name, items, 600);
+fn list(items: Vec<Item>) -> Opened {
+    let opened = open(items, 600);
     let answer = opened.new_pane(&["board.list"]);
     std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
     opened.until("the tasks", || !opened.titles().is_empty());
@@ -172,13 +164,13 @@ fn list(name: &str, items: Vec<Item>) -> Opened {
 }
 
 /// [`open`] `width` wide, with the thread of `task` in a pane of its own.
-fn thread_of(name: &str, task: u64, width: u32) -> Opened {
-    thread_of_items(name, thread(), task, width)
+fn thread_of(task: u64, width: u32) -> Opened {
+    thread_of_items(thread(), task, width)
 }
 
 /// [`thread_of`], the project's board holding `items`.
-fn thread_of_items(name: &str, items: Vec<Item>, task: u64, width: u32) -> Opened {
-    let opened = open(name, items, width);
+fn thread_of_items(items: Vec<Item>, task: u64, width: u32) -> Opened {
+    let opened = open(items, width);
     let answer = opened.new_pane(&["board.thread", &task.to_string()]);
     std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
     // (The task is read after the thread is built: its title is empty
@@ -288,7 +280,7 @@ impl Opened {
 /// of the extension's whose name says which.
 #[test]
 fn the_tasks_are_the_tree_in_rank_order() {
-    let opened = list("tree", tasks());
+    let opened = list(tasks());
     assert_eq!(
         opened.titles(),
         ["first", "child one", "child two", "second"]
@@ -300,7 +292,7 @@ fn the_tasks_are_the_tree_in_rank_order() {
 /// The post nobody has read marks its row.
 #[test]
 fn a_post_nobody_has_read_marks_its_row() {
-    let opened = list("unread", tasks());
+    let opened = list(tasks());
     assert_eq!(opened.all("unread"), vec![opened.all("row")[0]]);
     assert_eq!(opened.all("unread-dot").len(), 1);
 }
@@ -308,7 +300,7 @@ fn a_post_nobody_has_read_marks_its_row() {
 /// A status is a chip, and a task without one a dot.
 #[test]
 fn a_tasks_status_is_a_chip() {
-    let opened = list("status", tasks());
+    let opened = list(tasks());
     assert_eq!(opened.texts("chip"), ["doing", "review"]);
 }
 
@@ -319,14 +311,14 @@ fn a_rows_age_is_shown_as_it_was_written() {
         .map_or(0, |since| since.as_millis() as u64);
     let mut items = tasks();
     items[0].comments[0].at = Some(now - 5 * 60_000 - 30_000);
-    let opened = list("row-age", items);
+    let opened = list(items);
     assert_eq!(opened.texts("meta")[0], "5m ago · 1 post");
 }
 
 /// The finished task is behind the band, which `o` opens and shuts.
 #[test]
 fn the_finished_tasks_are_behind_one_row_that_o_opens_and_shuts() {
-    let opened = list("finished", tasks());
+    let opened = list(tasks());
     let band = opened.texts("band");
     assert_eq!(band.len(), 1);
     assert!(band[0].contains('1'), "{band:?}");
@@ -338,7 +330,7 @@ fn the_finished_tasks_are_behind_one_row_that_o_opens_and_shuts() {
 
 #[test]
 fn the_keys_move_the_lists_selection() {
-    let opened = list("keys", tasks());
+    let opened = list(tasks());
     opened.character("j");
     assert_eq!(opened.selected().as_deref(), Some("child one"));
     opened.key(Key::Named(NamedKey::ArrowDown));
@@ -352,7 +344,7 @@ fn the_keys_move_the_lists_selection() {
 /// selected again.
 #[test]
 fn a_task_finished_elsewhere_keeps_the_selection_on_what_took_its_place() {
-    let opened = list("finished-elsewhere", tasks());
+    let opened = list(tasks());
     // (A finished child stays under its parent, so the top-level task is
     // the one that leaves the rows when it is finished.)
     opened.click(opened.all("row")[3]);
@@ -373,7 +365,7 @@ fn a_task_finished_elsewhere_keeps_the_selection_on_what_took_its_place() {
 /// children's rows go. `l` unfolds it.
 #[test]
 fn h_selects_a_leafs_parent_and_folds_it_and_l_unfolds_it() {
-    let opened = list("fold", tasks());
+    let opened = list(tasks());
     opened.character("j");
     opened.character("h");
     assert_eq!(opened.selected().as_deref(), Some("first"));
@@ -389,7 +381,7 @@ fn h_selects_a_leafs_parent_and_folds_it_and_l_unfolds_it() {
 /// A click selects a row, and the fold's own triangle folds.
 #[test]
 fn a_click_selects_a_row_and_the_triangle_folds() {
-    let opened = list("click", tasks());
+    let opened = list(tasks());
     opened.click(opened.all("row")[3]);
     assert_eq!(opened.selected().as_deref(), Some("second"));
     opened.click(opened.all("disclosure")[0]);
@@ -399,7 +391,7 @@ fn a_click_selects_a_row_and_the_triangle_folds() {
 
 #[test]
 fn a_dragged_row_shows_where_it_would_land_and_is_written_there() {
-    let opened = list("drag", tasks());
+    let opened = list(tasks());
     let rows = opened.all("row");
     // The second top-level task, carried over the top half of the first.
     let (from_x, from_y) = opened.middle(rows[3]);
@@ -437,7 +429,7 @@ fn a_dragged_row_shows_where_it_would_land_and_is_written_there() {
 /// store, and so in the list.
 #[test]
 fn a_task_added_in_the_list_is_written() {
-    let opened = list("written", vec![item(1, "first task", "m", None, "")]);
+    let opened = list(vec![item(1, "first task", "m", None, "")]);
     opened.click(opened.all("add")[0]);
     opened.commit("second task");
     opened.key(Key::Named(NamedKey::Enter));
@@ -450,7 +442,7 @@ fn a_task_added_in_the_list_is_written() {
 /// A task written by another writer reaches the list by the file.
 #[test]
 fn a_task_written_elsewhere_reaches_the_list() {
-    let opened = list("elsewhere", vec![item(1, "first task", "m", None, "")]);
+    let opened = list(vec![item(1, "first task", "m", None, "")]);
     let added = opened.store.add("second task", "", None, Position::Bottom);
     futures::executor::block_on(added).unwrap();
     opened.until("the task written elsewhere", || {
@@ -462,13 +454,10 @@ fn a_task_written_elsewhere_reaches_the_list() {
 /// where it went.
 #[test]
 fn a_task_moved_up_by_the_lists_command_is_written_where_it_went() {
-    let opened = list(
-        "moved",
-        vec![
-            item(1, "first task", "m", None, ""),
-            item(2, "second task", "n", None, ""),
-        ],
-    );
+    let opened = list(vec![
+        item(1, "first task", "m", None, ""),
+        item(2, "second task", "n", None, ""),
+    ]);
     opened.character("j");
     opened.run("move-board-task-up");
     opened.until("the task moved", || {
@@ -480,8 +469,8 @@ fn a_task_moved_up_by_the_lists_command_is_written_where_it_went() {
 /// The list, and the second task's thread opened from it by Enter: the
 /// shell, the list's pane, the thread's, and the list's state as text
 /// without its closing brace.
-fn a_thread_beside_the_list(name: &str) -> (Opened, PaneId, PaneId, String) {
-    let opened = list(name, tasks());
+fn a_thread_beside_the_list() -> (Opened, PaneId, PaneId, String) {
+    let opened = list(tasks());
     let list_pane = opened.cursor();
     let project = opened.kept(list_pane).1;
     let in_list = project.as_str().unwrap().trim_end_matches('}').to_string();
@@ -496,7 +485,7 @@ fn a_thread_beside_the_list(name: &str) -> (Opened, PaneId, PaneId, String) {
 /// Enter on a task: its thread, beside the list, with the keys.
 #[test]
 fn a_tasks_thread_opens_beside_the_list() {
-    let (opened, list_pane, thread_pane, in_list) = a_thread_beside_the_list("beside");
+    let (opened, list_pane, thread_pane, in_list) = a_thread_beside_the_list();
     let (name, state) = opened.kept(thread_pane);
     assert_eq!(name, "board.thread");
     assert_eq!(
@@ -510,7 +499,7 @@ fn a_tasks_thread_opens_beside_the_list() {
 /// not another view's.
 #[test]
 fn the_palette_lists_the_commands_of_the_view_the_cursor_is_on() {
-    let (opened, ..) = a_thread_beside_the_list("palette");
+    let (opened, ..) = a_thread_beside_the_list();
     opened.chord();
     opened.character(":");
     opened.commit("add board task");
@@ -521,7 +510,7 @@ fn the_palette_lists_the_commands_of_the_view_the_cursor_is_on() {
 /// kept.
 #[test]
 fn the_list_is_come_back_to_from_a_thread_as_it_was() {
-    let (opened, list_pane, ..) = a_thread_beside_the_list("back");
+    let (opened, list_pane, ..) = a_thread_beside_the_list();
     opened.run("back-board-list");
     assert_eq!(opened.cursor(), list_pane);
     assert_eq!(opened.selected().as_deref(), Some("child one"));
@@ -530,7 +519,7 @@ fn the_list_is_come_back_to_from_a_thread_as_it_was() {
 /// The next task's thread takes the same pane.
 #[test]
 fn the_next_tasks_thread_takes_the_same_pane() {
-    let (opened, list_pane, thread_pane, in_list) = a_thread_beside_the_list("next");
+    let (opened, list_pane, thread_pane, in_list) = a_thread_beside_the_list();
     opened.run("back-board-list");
     opened.character("j");
     opened.key(Key::Named(NamedKey::Enter));
@@ -550,7 +539,7 @@ fn the_next_tasks_thread_takes_the_same_pane() {
 /// chip), its body and its posts with their authors.
 #[test]
 fn a_task_is_its_band_its_body_and_its_posts() {
-    let opened = thread_of("thread", 7, 700);
+    let opened = thread_of(7, 700);
     assert_eq!(opened.texts("title"), ["the task"]);
     assert_eq!(opened.texts("author"), ["Owner", "Agent", "System"]);
     assert_eq!(opened.texts("button"), ["Reply", "Close"]);
@@ -566,7 +555,7 @@ fn a_task_is_its_band_its_body_and_its_posts() {
 /// that is read folds to its opening lines.
 #[test]
 fn what_is_shown_of_a_thread_is_read_and_a_long_post_read_folds() {
-    let opened = thread_of("read", 7, 700);
+    let opened = thread_of(7, 700);
     opened.until("the first post read", || {
         (opened.texts("chip").iter())
             .filter(|chip| *chip == "Unread")
@@ -591,14 +580,14 @@ fn a_posts_age_is_shown_as_it_was_written() {
     let mut items = thread();
     items[0].comments[0].at = Some(at);
     items[0].comments[2].at = Some(at);
-    let opened = thread_of_items("age", items, 7, 700);
+    let opened = thread_of_items(items, 7, 700);
     assert_eq!(opened.texts("time"), ["5m ago", "5m ago"]);
     assert_eq!(opened.texts("updated"), ["Updated 5m ago"]);
 }
 
 /// Task 7's thread, its long post folded once read.
-fn the_thread_of_task_7(name: &str) -> Opened {
-    let opened = thread_of(name, 7, 700);
+fn the_thread_of_task_7() -> Opened {
+    let opened = thread_of(7, 700);
     opened.until("the long post folded", || !opened.all("more").is_empty());
     opened
 }
@@ -616,7 +605,7 @@ impl Opened {
 
 #[test]
 fn j_and_k_move_the_post_cursor() {
-    let opened = the_thread_of_task_7("cursor");
+    let opened = the_thread_of_task_7();
     assert_eq!(opened.current(), Some(0));
     opened.character("j");
     assert_eq!(opened.current(), Some(1));
@@ -627,7 +616,7 @@ fn j_and_k_move_the_post_cursor() {
 /// `e` opens the folded post under the cursor, and shuts it again.
 #[test]
 fn e_opens_the_folded_post_under_the_cursor_and_shuts_it() {
-    let opened = the_thread_of_task_7("fold");
+    let opened = the_thread_of_task_7();
     opened.character("j");
     opened.character("e");
     opened.until("the post in full", || opened.all("more").is_empty());
@@ -640,7 +629,7 @@ fn e_opens_the_folded_post_under_the_cursor_and_shuts_it() {
 /// post. Escape goes back to the posts.
 #[test]
 fn enter_goes_to_the_reply_field_and_what_is_sent_is_the_owners_post() {
-    let opened = the_thread_of_task_7("reply");
+    let opened = the_thread_of_task_7();
     opened.key(Key::Named(NamedKey::Enter));
     opened.commit("an answer");
     opened.key(Key::Named(NamedKey::Enter));
@@ -660,7 +649,7 @@ fn enter_goes_to_the_reply_field_and_what_is_sent_is_the_owners_post() {
 /// them back to the posts; the band's Reply puts them in the field again.
 #[test]
 fn a_press_in_the_reply_field_or_on_reply_takes_the_keys_there() {
-    let opened = the_thread_of_task_7("field");
+    let opened = the_thread_of_task_7();
     let field = horizon_ui::testing::find(&opened.app, opened.all("composer")[0], "input")[0];
     opened.click(field);
     opened.key(Key::Named(NamedKey::Escape));
@@ -678,7 +667,7 @@ fn a_press_in_the_reply_field_or_on_reply_takes_the_keys_there() {
 /// them in the field again.
 #[test]
 fn a_press_on_the_band_takes_the_keys_back_to_the_thread() {
-    let opened = the_thread_of_task_7("band");
+    let opened = the_thread_of_task_7();
     opened.key(Key::Named(NamedKey::Enter));
     opened.click(opened.all("title")[0]);
     opened.character("j");
@@ -690,7 +679,7 @@ fn a_press_on_the_band_takes_the_keys_back_to_the_thread() {
 
 #[test]
 fn a_task_that_is_not_there_says_so() {
-    let opened = thread_of("missing", 99, 700);
+    let opened = thread_of(99, 700);
     assert_eq!(opened.all("missing").len(), 1);
     assert!(opened.all("post").is_empty());
 }
@@ -706,7 +695,7 @@ fn the_actions_are_beside_the_title_or_in_a_narrow_band_under_it() {
     };
     // Wide enough for both: the actions at the title's right, level with
     // it, and the field for a status at the end of the line under them.
-    let opened = thread_of("wide", 7, 700);
+    let opened = thread_of(7, 700);
     opened.settle();
     let (title, actions) = (bounds(&opened, "title"), bounds(&opened, "actions"));
     assert!(actions.0 >= title.0 + title.2, "{title:?} {actions:?}");
@@ -719,7 +708,7 @@ fn the_actions_are_beside_the_title_or_in_a_narrow_band_under_it() {
 
     // Too narrow: the title has the row, and the actions are at the end
     // of the line under it, after the field.
-    let opened = thread_of("narrow", 7, 365);
+    let opened = thread_of(7, 365);
     opened.until("the band stacked", || {
         let (title, actions) = (bounds(&opened, "title"), bounds(&opened, "actions"));
         actions.1 >= title.1 + title.3
@@ -738,7 +727,7 @@ fn the_actions_are_beside_the_title_or_in_a_narrow_band_under_it() {
 /// extension's instance, which writes it and answers; the list shows it.
 #[test]
 fn a_write_from_another_process_is_written_by_the_boards_instance() {
-    let opened = list("through", vec![item(1, "first task", "m", None, "")]);
+    let opened = list(vec![item(1, "first task", "m", None, "")]);
     let root = horizon_project::project_root(&opened.project).unwrap();
     let write = |request: &horizon_board::write::Request| {
         let text = serde_json::to_string(request).unwrap();
@@ -781,7 +770,7 @@ fn a_write_from_another_process_is_written_by_the_boards_instance() {
 
 #[test]
 fn a_tab_with_a_tasks_thread_open_is_left_and_come_back_to() {
-    let opened = list("tabs", tasks());
+    let opened = list(tasks());
     opened.key(Key::Named(NamedKey::Enter));
     opened.until("the task", || opened.all("actions").len() == 1);
     let tab = opened.model(Workspace::active_tab_index);
@@ -806,7 +795,7 @@ fn a_tab_with_a_tasks_thread_open_is_left_and_come_back_to() {
 #[ignore = "writes a picture for a person: set HORIZON_BOARD_OUT"]
 fn paint_a_thread() {
     let out = std::env::var("HORIZON_BOARD_OUT").expect("HORIZON_BOARD_OUT");
-    let opened = open_in("paint", thread(), 700, horizon_config::load().clone());
+    let opened = open_in(thread(), 700, horizon_config::load().clone());
     let answer = opened.new_pane(&["board.thread", "7"]);
     std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
     opened.until("the posts", || opened.all("post").len() == 3);

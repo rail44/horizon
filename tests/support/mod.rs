@@ -21,6 +21,13 @@ pub fn package_dir() -> PathBuf {
     PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"))
 }
 
+/// A directory of a test's own: a name of its own each time, removed when
+/// it drops.
+#[allow(dead_code, reason = "each test file uses what it needs of it")]
+pub fn scratch() -> tempfile::TempDir {
+    tempfile::tempdir().expect("a scratch directory")
+}
+
 /// A configuration whose person has permitted `extension` to start
 /// `program`'s own agent.
 #[allow(dead_code, reason = "each test file uses what it needs of it")]

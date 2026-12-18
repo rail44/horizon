@@ -23,6 +23,8 @@ struct Opened {
     shell: Shell,
     /// The element the shell's view returned: what the tests look under.
     root: NodeId,
+    /// The test's own directories, dropped after the app and the shell.
+    scratch: std::cell::RefCell<Vec<tempfile::TempDir>>,
 }
 
 fn open() -> Opened {
@@ -31,7 +33,12 @@ fn open() -> Opened {
 
 fn open_with(opening: Opening) -> Opened {
     let (app, shell, root) = support::open_shell(1200, 800, opening);
-    Opened { app, shell, root }
+    Opened {
+        app,
+        shell,
+        root,
+        scratch: std::cell::RefCell::new(Vec::new()),
+    }
 }
 
 impl horizon_ui::testing::Driven for Opened {
@@ -1579,9 +1586,10 @@ fn what_the_control_plane_cannot_do_is_refused() {
 
 /// A file whose making tells a program in a test's terminal to go on:
 /// `until [ -e FILE ]` waits on it.
-fn go_file(what: &str) -> std::path::PathBuf {
-    let go = std::env::temp_dir().join(format!("hzn-go-{what}-{}", std::process::id()));
-    let _ = std::fs::remove_file(&go);
+fn go_file(opened: &Opened, what: &str) -> std::path::PathBuf {
+    let scratch = support::scratch();
+    let go = scratch.path().join(what);
+    opened.scratch.borrow_mut().push(scratch);
     go
 }
 
@@ -1623,7 +1631,7 @@ fn a_notification_from_the_pane_looked_at_is_not_posted() {
 #[test]
 fn a_notification_from_a_pane_without_the_keys_is_posted_for_its_session() {
     let (opened, posted, _, session) = posting();
-    let go = go_file("notify");
+    let go = go_file(&opened, "notify");
     opened.run(&format!(
         r"until [ -e {go} ]; do sleep 0.02; done; printf '\033]777;notify;Build;done\007'",
         go = go.display()
@@ -1634,7 +1642,6 @@ fn a_notification_from_a_pane_without_the_keys_is_posted_for_its_session() {
     assert!(opened.model(|model| model.is_active_pane(second)));
     std::fs::write(&go, "").unwrap();
     opened.until("the notification", || !posted.borrow().is_empty());
-    let _ = std::fs::remove_file(&go);
     assert_eq!(
         *posted.borrow(),
         [(session, Some("Build".to_string()), "done".to_string())]
@@ -1739,7 +1746,7 @@ impl<'a> Reporting<'a> {
     /// to once that tab is shown.
     fn done_while_away(&self) {
         use horizon_workspace::types::ProgramState;
-        let go = go_file("done");
+        let go = go_file(self.opened, "done");
         self.opened.run(&format!(
             r"until [ -e {go} ]; do sleep 0.02; done; printf '\033]7501;state=done:app=claude-code\033\\'",
             go = go.display()
@@ -1751,7 +1758,6 @@ impl<'a> Reporting<'a> {
         (self.opened).until("done", || {
             self.program().map(|program| program.state) == Some(ProgramState::Done)
         });
-        let _ = std::fs::remove_file(&go);
     }
 }
 

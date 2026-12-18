@@ -13,7 +13,6 @@
 
 use horizon_ui::testing::Driven;
 use std::cell::RefCell;
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use horizon::workspace::{Opening, Shell};
@@ -138,21 +137,22 @@ fn red(width: u32, height: u32) -> Vec<u8> {
 }
 
 /// A directory of the test's own with `files` written in it.
-fn directory(name: &str, files: &[(&str, &[u8])]) -> PathBuf {
-    let directory = std::env::temp_dir().join(format!("hz-image-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&directory);
-    std::fs::create_dir_all(&directory).unwrap();
+fn directory(files: &[(&str, &[u8])]) -> tempfile::TempDir {
+    let directory = support::scratch();
     for (file, bytes) in files {
-        std::fs::write(directory.join(file), bytes).unwrap();
+        std::fs::write(directory.path().join(file), bytes).unwrap();
     }
     directory
 }
 
 #[test]
 fn a_link_to_an_image_is_opened_over_the_workspace_and_escape_takes_it_away() {
-    let directory = directory("over", &[("shot one.png", &PNG)]);
+    let directory = directory(&[("shot one.png", &PNG)]);
     let opened = open();
-    let uri = format!("file://{}", directory.join("shot%20one.png").display());
+    let uri = format!(
+        "file://{}",
+        directory.path().join("shot%20one.png").display()
+    );
     opened.follow(&uri);
 
     opened.until("the image", || opened.images().len() == 1);
@@ -174,14 +174,16 @@ fn a_link_to_an_image_is_opened_over_the_workspace_and_escape_takes_it_away() {
     opened.follow(&uri);
     opened.until("the image again", || opened.images().len() == 1);
     assert_ne!(opened.src(opened.images()[0]), src);
-    let _ = std::fs::remove_dir_all(&directory);
 }
 
 #[test]
 fn an_image_larger_than_the_window_is_made_smaller_to_fit_its_shape_kept() {
-    let directory = directory("large", &[("large.png", &red(1800, 1200))]);
+    let directory = directory(&[("large.png", &red(1800, 1200))]);
     let opened = open();
-    opened.follow(&format!("file://{}", directory.join("large.png").display()));
+    opened.follow(&format!(
+        "file://{}",
+        directory.path().join("large.png").display()
+    ));
     opened.until("the image", || opened.images().len() == 1);
     let image = opened.images()[0];
     // (A PNG: an SVG, with the rest of the tests running beside it, has
@@ -198,19 +200,21 @@ fn an_image_larger_than_the_window_is_made_smaller_to_fit_its_shape_kept() {
     // And drawn there.
     let middle = painted(&opened)((x + width / 2.) as usize, (y + height / 2.) as usize);
     assert_eq!(middle, [255, 0, 0]);
-    let _ = std::fs::remove_dir_all(&directory);
 }
 
 #[test]
 fn a_link_to_a_file_no_extension_opens_is_left_alone_and_a_web_page_goes_to_the_desktop() {
-    let directory = directory("alone", &[("notes.txt", b"words"), ("shot.png", &PNG)]);
+    let directory = directory(&[("notes.txt", b"words"), ("shot.png", &PNG)]);
     let opened = open();
     // A file no extension opens, an image on another machine, and what is
     // no file.
-    opened.follow(&format!("file://{}", directory.join("notes.txt").display()));
+    opened.follow(&format!(
+        "file://{}",
+        directory.path().join("notes.txt").display()
+    ));
     let elsewhere = format!(
         "file://elsewhere.example{}",
-        directory.join("shot.png").display()
+        directory.path().join("shot.png").display()
     );
     opened.follow(&elsewhere);
     opened.follow("vscode://file/tmp/shot.png");
@@ -221,15 +225,14 @@ fn a_link_to_a_file_no_extension_opens_is_left_alone_and_a_web_page_goes_to_the_
     opened.follow("https://example.com/x");
     assert_eq!(*opened.to_the_desktop.borrow(), ["https://example.com/x"]);
     assert!(!opened.shell.running("image"));
-    let _ = std::fs::remove_dir_all(&directory);
 }
 
 #[test]
 fn a_link_to_an_image_clicked_in_a_terminal_with_the_platform_s_key_opens_it() {
-    let directory = directory("clicked", &[("shot.png", &PNG)]);
+    let directory = directory(&[("shot.png", &PNG)]);
     let opened = open();
     opened.until("a prompt", || opened.screen().trim_end().ends_with('$'));
-    let uri = format!("file://{}", directory.join("shot.png").display());
+    let uri = format!("file://{}", directory.path().join("shot.png").display());
     let command = format!(r"clear; printf '\033]8;;{uri}\033\\a-link-to-the-shot\033]8;;\033\\\n'");
     for character in command.chars() {
         opened.key(Key::Character(character.to_string()));
@@ -276,5 +279,4 @@ fn a_link_to_an_image_clicked_in_a_terminal_with_the_platform_s_key_opens_it() {
             .src(opened.images()[0])
             .starts_with(&format!("{uri}?"))
     );
-    let _ = std::fs::remove_dir_all(&directory);
 }

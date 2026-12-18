@@ -35,6 +35,8 @@ struct Opened {
     shell: Shell,
     session: String,
     opened_urls: Rc<RefCell<Vec<String>>>,
+    /// The test's own directories, dropped after the app and the shell.
+    _scratch: Vec<tempfile::TempDir>,
 }
 
 /// The scripted agent, where cargo builds it.
@@ -155,8 +157,9 @@ fn open_shell_reading(
 /// status bar's and `more`, each by its file's name.
 fn open_shell_opening(more: &[&str], opening: Opening) -> Opened {
     // (What the extensions keep is kept in a data home of the test's
-    // process: the agent's keeps the ACP registry there.)
-    let data = std::env::temp_dir().join(format!("horizon-agent-view-{}", std::process::id()));
+    // own: the agent's keeps the ACP registry there.)
+    let scratch = support::scratch();
+    let data = scratch.path().to_path_buf();
     unsafe { std::env::set_var("HORIZON_DATA_HOME", &data) };
     let built = support::package_dir().join("target/wasm32-wasip3/debug");
     let mut extensions = vec![
@@ -180,6 +183,7 @@ fn open_shell_opening(more: &[&str], opening: Opening) -> Opened {
         shell,
         session: String::new(),
         opened_urls,
+        _scratch: vec![scratch],
     };
     opened.until("the extensions", || opened.shell.extensions_read());
     opened
@@ -866,10 +870,9 @@ fn a_click_on_a_command_offered_puts_it_in_the_field() {
 
 /// A directory of a few files, and a session started in it, the keys in
 /// its composer; its agent given `arguments`.
-fn among_files(name: &str, arguments: &[&str]) -> (Opened, PathBuf) {
-    let directory =
-        std::env::temp_dir().join(format!("hz-agent-view-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&directory);
+fn among_files(arguments: &[&str]) -> (Opened, PathBuf) {
+    let scratch = support::scratch();
+    let directory = scratch.path().to_path_buf();
     std::fs::create_dir_all(directory.join("src/workspace")).unwrap();
     for file in [
         "src/workspace/hosted.rs",
@@ -879,7 +882,8 @@ fn among_files(name: &str, arguments: &[&str]) -> (Opened, PathBuf) {
         std::fs::write(directory.join(file), "x").unwrap();
     }
     let directory = directory.canonicalize().unwrap();
-    let opened = open_given(0, horizon_config::RawConfig::default(), arguments);
+    let mut opened = open_given(0, horizon_config::RawConfig::default(), arguments);
+    opened._scratch.push(scratch);
     // (Where the shell started the session, as it records it.)
     let session = SessionId::from_uuid(opened.session.parse().unwrap());
     (opened.shell.set_model).update(|model| {
@@ -906,7 +910,7 @@ fn attached(opened: &Opened, within: NodeId) -> Vec<String> {
 /// with the prompt as a link to the file, which the message sent shows.
 #[test]
 fn an_at_offers_the_sessions_files_and_the_one_picked_goes_with_the_prompt() {
-    let (opened, directory) = among_files("at", &[]);
+    let (opened, directory) = among_files(&[]);
     opened.commit("see @");
     opened.until("the files", || commands_offered(&opened).len() == 3);
     opened.commit("mo");
@@ -982,7 +986,7 @@ fn send_file(opened: &Opened, named: &str) {
 /// message sent shows.
 #[test]
 fn a_file_picked_goes_as_its_text_or_as_the_image_it_is_where_the_agent_takes_them() {
-    let (opened, directory) = among_files("embedded", &["--embedded", "--images"]);
+    let (opened, directory) = among_files(&["--embedded", "--images"]);
     std::fs::write(directory.join("large.txt"), vec![b'x'; (256 << 10) + 1]).unwrap();
     std::fs::write(directory.join("shot.png"), PNG).unwrap();
     let at = |file: &str| format!("file://{}/{file}", directory.display());
@@ -1007,7 +1011,7 @@ fn a_file_picked_goes_as_its_text_or_as_the_image_it_is_where_the_agent_takes_th
 /// message sent shows it.
 #[test]
 fn an_image_pasted_is_attached_and_goes_with_the_prompt() {
-    let (opened, _) = among_files("image", &["--images"]);
+    let (opened, _) = among_files(&["--images"]);
     let composer = opened.all("composer")[0];
     paste_image(&opened);
     opened.until("the image attached", || {
@@ -1026,7 +1030,7 @@ fn an_image_pasted_is_attached_and_goes_with_the_prompt() {
 /// name, and goes with the prompt as the format it is.
 #[test]
 fn an_image_pasted_in_a_format_not_drawn_is_attached_by_its_formats_name() {
-    let (opened, _) = among_files("tiff", &["--images"]);
+    let (opened, _) = among_files(&["--images"]);
     let composer = opened.all("composer")[0];
     let field = focused(&opened).expect("the focus");
     assert!(horizon_ui::image_paste::paste(
@@ -1050,7 +1054,7 @@ fn an_image_pasted_in_a_format_not_drawn_is_attached_by_its_formats_name() {
 /// the composer says so.
 #[test]
 fn an_image_pasted_that_is_too_large_is_refused() {
-    let (opened, _) = among_files("large", &["--images"]);
+    let (opened, _) = among_files(&["--images"]);
     let composer = opened.all("composer")[0];
     let field = focused(&opened).expect("the focus");
     let large = vec![0; horizon_ui::image_paste::LIMIT + 1];
@@ -1066,7 +1070,7 @@ fn an_image_pasted_that_is_too_large_is_refused() {
 /// composer says so until something is typed.
 #[test]
 fn an_image_pasted_for_an_agent_that_takes_none_is_refused() {
-    let (opened, _) = among_files("no-image", &[]);
+    let (opened, _) = among_files(&[]);
     let composer = opened.all("composer")[0];
     paste_image(&opened);
     opened.until("the refusal", || {
@@ -1596,13 +1600,10 @@ fn a_model_or_effort_not_offered_is_an_error() {
 /// session after it.
 #[test]
 fn a_send_answers_once_sent_and_what_follows_reaches_the_session_after_it() {
-    let (opened, session, log) = a_logged_session();
-    let gate = std::env::temp_dir().join(format!(
-        "horizon-acp-hold-{}-{}",
-        std::process::id(),
-        horizon_workspace::SessionId::new().as_uuid()
-    ));
-    let _ = std::fs::remove_file(&gate);
+    let (mut opened, session, log) = a_logged_session();
+    let gate_scratch = support::scratch();
+    let gate = gate_scratch.path().join("gate");
+    opened._scratch.push(gate_scratch);
     let prompt = format!("hold {}", gate.display());
     let w = wave(&session);
     let (answer, answers) = std::sync::mpsc::channel();
@@ -1649,7 +1650,6 @@ fn a_send_answers_once_sent_and_what_follows_reaches_the_session_after_it() {
     opened.until("the held prompt answered", || {
         opened.text().contains("let go")
     });
-    let _ = std::fs::remove_file(&gate);
 }
 
 /// A session the workspace is resuming is waited for: a command sent while
@@ -1659,8 +1659,8 @@ fn an_agent_command_waits_for_a_session_being_resumed() {
     use horizon_workspace::SessionKind;
     let session = horizon_workspace::SessionId::new();
     let id = session.as_uuid().to_string();
-    let log = std::env::temp_dir().join(format!("horizon-acp-resuming-{id}.jsonl"));
-    let _ = std::fs::remove_file(&log);
+    let scratch = support::scratch();
+    let log = scratch.path().join("requests.jsonl");
     let mut agents = horizon::agent_program::AgentProgram::own(scripted());
     *args_of(&mut agents) = vec![
         "--session".to_string(),
@@ -1675,7 +1675,8 @@ fn an_agent_command_waits_for_a_session_being_resumed() {
     let mut model = Workspace::mvp();
     model.register_detached_session(SessionKind::hosted("agent"), session);
     model.close_active_tab();
-    let opened = open_shell_with(agents, model);
+    let mut opened = open_shell_with(agents, model);
+    opened._scratch.push(scratch);
     opened.until("the resume asked", || {
         acp_requests(&log, "session/resume").len() == 1
     });
@@ -1690,7 +1691,8 @@ fn an_agent_command_waits_for_a_session_being_resumed() {
 }
 
 fn open_logging_agent(session: horizon_workspace::SessionId) -> (Opened, PathBuf) {
-    let log = std::env::temp_dir().join(format!("horizon-acp-{}.jsonl", session.as_uuid()));
+    let scratch = support::scratch();
+    let log = scratch.path().join("requests.jsonl");
     let mut agents = horizon::agent_program::AgentProgram::own(scripted());
     *args_of(&mut agents) = vec![
         "--session".to_string(),
@@ -1700,7 +1702,9 @@ fn open_logging_agent(session: horizon_workspace::SessionId) -> (Opened, PathBuf
     ];
     let mut workspace = Workspace::mvp();
     workspace.close_active_tab();
-    (open_shell_with(agents, workspace), log)
+    let mut opened = open_shell_with(agents, workspace);
+    opened._scratch.push(scratch);
+    (opened, log)
 }
 
 /// The requests the agent logged, in order.
@@ -1737,7 +1741,6 @@ fn skips_first_prompt(prompt: &str) {
         prompts[0]["params"]["prompt"][0]["text"],
         "first real prompt"
     );
-    std::fs::remove_file(log).unwrap();
 }
 
 #[test]
@@ -1779,7 +1782,8 @@ fn a_restored_agent_pane_and_workspace_follow_the_same_session() {
 
     let session = SessionId::new();
     let id = session.as_uuid().to_string();
-    let log = std::env::temp_dir().join(format!("horizon-acp-{id}.jsonl"));
+    let scratch = support::scratch();
+    let log = scratch.path().join("requests.jsonl");
     let mut agents = horizon::agent_program::AgentProgram::own(scripted());
     *args_of(&mut agents) = vec![
         "--session".into(),
@@ -1801,6 +1805,7 @@ fn a_restored_agent_pane_and_workspace_follow_the_same_session() {
     let saved = model.to_persisted_json().unwrap();
     let model = Workspace::from_persisted_json(&saved).unwrap();
     let mut opened = open_shell_with(agents, model);
+    opened._scratch.push(scratch);
     opened.session = id;
 
     opened.until("the restored transcript", || {
@@ -1828,7 +1833,6 @@ fn a_restored_agent_pane_and_workspace_follow_the_same_session() {
     });
     opened.until("the resumed turn completed", || status("completed"));
     assert_eq!(acp_requests(&log, "session/resume").len(), 1);
-    std::fs::remove_file(log).unwrap();
 }
 
 /// Horizon's own agent, the scripted agent, and a configuration whose
@@ -2036,9 +2040,8 @@ fn the_answer(opened: &Opened, answers: &std::sync::mpsc::Receiver<EnvelopeBody>
 #[test]
 fn another_agents_program_is_started_once_its_person_permits_it() {
     use horizon::workspace::Modal;
-    let name = format!("horizon-permit-test-{}", std::process::id());
-    let file = std::env::temp_dir().join(name).join("config.toml");
-    let _ = std::fs::remove_file(&file);
+    let scratch = support::scratch();
+    let file = scratch.path().join("config.toml");
     let permits = horizon::permits::Permits::new(&Default::default(), Some(file.clone()));
     // (A picture for a person is in this machine's theme.)
     let dump = std::env::var_os("HORIZON_TEST_DUMP");
@@ -2060,6 +2063,7 @@ fn another_agents_program_is_started_once_its_person_permits_it() {
             ..Opening::default()
         },
     );
+    opened._scratch.push(scratch);
     let program = scripted().to_string_lossy().into_owned();
     let answers = ask_for_the_other(&opened);
     opened.until("the question", || {
@@ -2098,7 +2102,6 @@ fn another_agents_program_is_started_once_its_person_permits_it() {
     let answers = ask_for_the_other(&opened);
     named(the_answer(&opened, &answers));
     assert!(opened.shell.modal().is_none());
-    std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
 }
 
 /// Refused, the program is not started and the session does not start;
@@ -2286,11 +2289,9 @@ fn with_a_registry(digest: Option<&str>, named: &[&str]) -> Registry {
     grant.fetch = ["cdn.agentclientprotocol.com", "dl.example"]
         .map(String::from)
         .to_vec();
-    let settings = std::env::temp_dir()
-        .join(format!("horizon-agents-list-{}", std::process::id()))
-        .join("config.toml");
-    let _ = std::fs::remove_file(&settings);
-    let opened = open_shell_opening(
+    let scratch = support::scratch();
+    let settings = scratch.path().join("config.toml");
+    let mut opened = open_shell_opening(
         &[],
         Opening {
             agent_program: Some(Arc::new(agents)),
@@ -2301,6 +2302,7 @@ fn with_a_registry(digest: Option<&str>, named: &[&str]) -> Registry {
             ..Opening::default()
         },
     );
+    opened._scratch.push(scratch);
     let data = PathBuf::from(std::env::var_os("HORIZON_DATA_HOME").unwrap());
     let _ = std::fs::remove_dir_all(data.join("horizon/agent/registry"));
     Registry {
@@ -2733,8 +2735,8 @@ fn agents_of(program: &Path) -> Vec<u32> {
 /// processes, `docs/agent-as-extension-design.md`).
 #[test]
 fn a_rebuilt_agent_takes_the_new_sessions_and_the_older_one_ends() {
-    let dir = std::env::temp_dir().join(format!("hz-agent-builds-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let scratch = support::scratch();
+    let dir = scratch.path().to_path_buf();
     let program = dir.join("agent");
     let install = || {
         let fresh = dir.join("agent.new");
@@ -2742,7 +2744,8 @@ fn a_rebuilt_agent_takes_the_new_sessions_and_the_older_one_ends() {
         std::fs::rename(&fresh, &program).unwrap();
     };
     install();
-    let opened = open_shell(program.clone(), Workspace::mvp());
+    let mut opened = open_shell(program.clone(), Workspace::mvp());
+    opened._scratch.push(scratch);
     let new = || {
         let answer = opened.answered(
             "new",
@@ -2775,7 +2778,6 @@ fn a_rebuilt_agent_takes_the_new_sessions_and_the_older_one_ends() {
         !agents_of(&program).contains(&older_agent)
     });
     assert_eq!(agents_of(&program).len(), 1, "the newer agent goes on");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The agent extension read again -- used from a file of its own
@@ -2789,7 +2791,7 @@ fn a_rebuilt_agent_takes_the_new_sessions_and_the_older_one_ends() {
 struct ReadAgain {
     opened: Opened,
     program: PathBuf,
-    dir: PathBuf,
+    dir: tempfile::TempDir,
     tried: PathBuf,
 }
 
@@ -2803,9 +2805,8 @@ impl ReadAgain {
             opened.text().contains("answer to: first")
         });
         opened.until("one agent", || agents_of(&program).len() == 1);
-        let dir = std::env::temp_dir().join(format!("hz-agent-use-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let tried = dir.join("agent.wasm");
+        let dir = support::scratch();
+        let tried = dir.path().join("agent.wasm");
         Self {
             opened,
             program,
@@ -2871,12 +2872,6 @@ impl ReadAgain {
     }
 }
 
-impl Drop for ReadAgain {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
 fn agent_built() -> PathBuf {
     support::package_dir().join("target/wasm32-wasip3/debug/horizon_agent_plugin.wasm")
 }
@@ -2897,7 +2892,7 @@ fn a_session_started_after_the_agent_extensions_file_is_built_again_answers() {
     read_again.use_from_a_file();
     read_again.answers("second");
     let before = read_again.agents();
-    let fresh = read_again.dir.join("agent.wasm.new");
+    let fresh = read_again.dir.path().join("agent.wasm.new");
     std::fs::copy(agent_built(), &fresh).unwrap();
     std::fs::rename(&fresh, &read_again.tried).unwrap();
     read_again.ended("the agent before the build to end", before);
@@ -3167,7 +3162,7 @@ fn paint_the_focus() {
 #[test]
 fn an_agents_images_are_drawn_small_and_a_press_opens_one() {
     use horizon::workspace::Modal;
-    let (opened, directory) = among_files("picture", &[]);
+    let (opened, directory) = among_files(&[]);
     let picture = directory.join("shot.png");
     std::fs::write(&picture, PNG).unwrap();
     opened.send(&format!("picture {}", picture.display()));
@@ -3201,27 +3196,41 @@ fn an_agents_images_are_drawn_small_and_a_press_opens_one() {
 #[test]
 fn an_image_the_agents_markdown_names_is_drawn_or_named_and_a_press_opens_it() {
     use horizon::workspace::Modal;
-    let opened = open_reading(
+    let mut opened = open_reading(
         0,
         horizon_config::RawConfig::default(),
         &[],
         &["horizon_image_plugin.wasm"],
     );
-    let name = format!("hz-agent-view-said-{}", std::process::id());
     // (The session works where the control plane's `new` was asked from:
     // `/tmp`.)
-    let under = std::path::Path::new("/tmp").join(&name);
-    let elsewhere = std::env::current_dir().unwrap().join("target").join(&name);
-    for directory in [&under, &elsewhere] {
-        std::fs::create_dir_all(directory).unwrap();
-    }
-    std::fs::write(under.join("drawn.png"), PNG).unwrap();
-    std::fs::write(elsewhere.join("named.png"), PNG).unwrap();
+    let under = tempfile::Builder::new()
+        .prefix("hz-agent-view-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let target = std::env::current_dir().unwrap().join("target");
+    std::fs::create_dir_all(&target).unwrap();
+    let elsewhere = tempfile::Builder::new()
+        .prefix("hz-agent-view-")
+        .tempdir_in(&target)
+        .unwrap();
+    let name = under
+        .path()
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let under_file = under.path().join("drawn.png");
+    let elsewhere_file = elsewhere.path().join("named.png");
+    std::fs::write(&under_file, PNG).unwrap();
+    std::fs::write(&elsewhere_file, PNG).unwrap();
+    opened._scratch.push(under);
+    opened._scratch.push(elsewhere);
     opened.send(&format!(
         "![under]({name}/drawn.png) ![elsewhere]({}) [the file]({}) \
          ![web](https://example.test/a.png)",
-        elsewhere.join("named.png").display(),
-        elsewhere.join("named.png").display(),
+        elsewhere_file.display(),
+        elsewhere_file.display(),
     ));
     opened.until("the reply", || opened.text().contains("the file"));
     let turn = opened.all("turn")[0];
@@ -3253,9 +3262,6 @@ fn an_image_the_agents_markdown_names_is_drawn_or_named_and_a_press_opens_it() {
         horizon_ui::testing::find(&opened.app, turn, "link")[0],
     );
     assert!(opened.opened_urls.borrow().is_empty());
-    for directory in [&under, &elsewhere] {
-        let _ = std::fs::remove_dir_all(directory);
-    }
 }
 
 /// An image a tool produced and one the agent says, in this machine's
@@ -3266,7 +3272,7 @@ fn paint_the_images_an_agent_sends() {
     let out = PathBuf::from(std::env::var("HORIZON_AGENT_OUT").expect("HORIZON_AGENT_OUT"));
     std::fs::create_dir_all(&out).unwrap();
     let shot = std::env::var("HORIZON_AGENT_SHOT").expect("HORIZON_AGENT_SHOT");
-    let opened = open_given(0, painted_config("HORIZON_AGENT_BUILT_IN"), &[]);
+    let mut opened = open_given(0, painted_config("HORIZON_AGENT_BUILT_IN"), &[]);
     opened.send(&format!("picture {shot}"));
     opened.until("the reply", || opened.text().contains("The tab bar"));
     opened.settle();
@@ -3294,8 +3300,10 @@ fn paint_the_images_an_agent_sends() {
     opened.until("the image put away", || opened.shell.modal().is_none());
     // What the agent's Markdown names: a file under the session's
     // directory, one elsewhere, and an image on the web.
-    let under = std::env::temp_dir().join("hz-agent-view-painted.png");
+    let scratch = support::scratch();
+    let under = scratch.path().join("painted.png");
     std::fs::copy(&shot, &under).unwrap();
+    opened._scratch.push(scratch);
     opened.send(&format!(
         "The pane now: ![now]({}) and before: ![before]({shot}). \
          Compare with ![the design](https://example.test/design.png) and [the file]({shot}).",
@@ -3308,20 +3316,16 @@ fn paint_the_images_an_agent_sends() {
 }
 
 /// A shell whose agent is the scripted one given `arguments`, which logs
-/// the requests it is sent to a file named after `name`, and a pane of an
+/// the requests it is sent to a file of the test's own, and a pane of an
 /// agent session opened as its person opens one: a new tab, and the agent
 /// chosen for it.
-fn a_pane_opened(name: &str, arguments: &[&str]) -> (Opened, PathBuf) {
-    a_pane_opened_in(name, arguments, horizon_config::RawConfig::default())
+fn a_pane_opened(arguments: &[&str]) -> (Opened, PathBuf) {
+    a_pane_opened_in(arguments, horizon_config::RawConfig::default())
 }
 
 /// [`a_pane_opened`], the shell read from `config`.
-fn a_pane_opened_in(
-    name: &str,
-    arguments: &[&str],
-    config: horizon_config::RawConfig,
-) -> (Opened, PathBuf) {
-    let (opened, log) = a_pane_asked_for_in(name, arguments, config);
+fn a_pane_opened_in(arguments: &[&str], config: horizon_config::RawConfig) -> (Opened, PathBuf) {
+    let (opened, log) = a_pane_asked_for_in(arguments, config);
     // The agent's own, the first of those asked among.
     opened.press(NamedKey::Enter, Code::Enter, false);
     opened.until("the pane", || opened.text().contains("A message starts"));
@@ -3330,21 +3334,17 @@ fn a_pane_opened_in(
 
 /// [`a_pane_opened_in`], as far as the agents its session is asked
 /// among.
-fn a_pane_asked_for_in(
-    name: &str,
-    arguments: &[&str],
-    config: horizon_config::RawConfig,
-) -> (Opened, PathBuf) {
-    let log =
-        std::env::temp_dir().join(format!("hz-agent-unstarted-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_file(&log);
+fn a_pane_asked_for_in(arguments: &[&str], config: horizon_config::RawConfig) -> (Opened, PathBuf) {
+    let scratch = support::scratch();
+    let log = scratch.path().join("requests.jsonl");
     let mut agents = horizon::agent_program::AgentProgram::own(scripted());
     *args_of(&mut agents) = vec![
         "--request-log".to_string(),
         log.to_string_lossy().into_owned(),
     ];
     args_of(&mut agents).extend(arguments.iter().map(|argument| argument.to_string()));
-    let opened = open_shell_in(agents, Workspace::mvp(), config);
+    let mut opened = open_shell_in(agents, Workspace::mvp(), config);
+    opened._scratch.push(scratch);
     (opened.shell).execute(horizon_workspace::commands::CommandId::NewTab);
     opened.until("the chooser", || opened.shell.modal().is_some());
     opened.commit("agent");
@@ -3365,7 +3365,7 @@ fn a_pane_asked_for_in(
 #[test]
 fn the_agents_asked_among_lead_to_their_settings() {
     let config = horizon_config::RawConfig::default();
-    let (opened, _log) = a_pane_asked_for_in("to-settings", &[], config);
+    let (opened, _log) = a_pane_asked_for_in(&[], config);
     opened.press(NamedKey::ArrowDown, Code::ArrowDown, false);
     opened.press(NamedKey::Enter, Code::Enter, false);
     opened.until("the agents' settings", || {
@@ -3419,7 +3419,7 @@ fn unstarted(opened: &Opened) -> bool {
 #[test]
 fn a_pane_opened_starts_its_session_at_the_first_prompt_with_what_was_chosen() {
     use horizon::workspace::Modal;
-    let (opened, log) = a_pane_opened("started", &[]);
+    let (opened, log) = a_pane_opened(&[]);
     opened.until("the model", || opened.text().contains("alpha-1"));
     assert!(opened.text().contains("Open a past session"));
     assert!(unstarted(&opened));
@@ -3463,7 +3463,7 @@ fn a_pane_opened_starts_its_session_at_the_first_prompt_with_what_was_chosen() {
 /// was started, and the workspace keeps none to attach.
 #[test]
 fn a_pane_closed_before_it_is_asked_anything_leaves_no_session() {
-    let (opened, log) = a_pane_opened("closed", &[]);
+    let (opened, log) = a_pane_opened(&[]);
     (opened.shell).execute(horizon_workspace::commands::CommandId::CloseActiveTab);
     opened.settle();
     let hosted = opened.shell.model.with_untracked(|model| {
@@ -3488,7 +3488,7 @@ fn a_past_session_is_opened_in_place_of_one_not_started() {
     let here = horizon_workspace::lineage::project_root(&here).unwrap_or(here);
     let here = here.to_string_lossy();
     let arguments = ["--history", "2", "--title", "Earlier work", "--cwd", &here];
-    let (opened, log) = a_pane_opened("past", &arguments);
+    let (opened, log) = a_pane_opened(&arguments);
     assert!(opened.shell.execute_plugin("open-past-session"));
     opened.until("the sessions of before", || {
         matches!(opened.shell.modal(), Some(Modal::Extension(_)))
@@ -3517,7 +3517,7 @@ fn paint_a_session_not_started() {
     let here = here.to_string_lossy();
     let arguments = ["--title", "Earlier work", "--cwd", &here];
     let config = painted_config("HORIZON_AGENT_BUILT_IN");
-    let (opened, _) = a_pane_opened_in("painted", &arguments, config);
+    let (opened, _) = a_pane_opened_in(&arguments, config);
     opened.until("the model", || opened.text().contains("alpha-1"));
     opened.settle();
     horizon_ui::testing::paint(&opened.app).write_ppm(out.join("unstarted.ppm"));

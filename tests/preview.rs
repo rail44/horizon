@@ -50,6 +50,8 @@ struct Opened {
     preview: Preview,
     /// The element of the view the test checks: what it looks under.
     root: NodeId,
+    /// The test's own directories, dropped after the app and the preview.
+    _scratch: Vec<tempfile::TempDir>,
 }
 
 /// A preview pane on the extension whose component is at `path`, made on
@@ -103,6 +105,7 @@ fn open_with(path: &Path, arguments: &[&str], read_first: bool, limits: Limits) 
         app,
         preview,
         root: root.0,
+        _scratch: Vec::new(),
     };
     // The component is compiled off this thread.
     opened.app.run_effects();
@@ -425,35 +428,35 @@ fn what_whoever_shows_an_extension_does_not_give_it_is_refused_and_said() {
 /// A file that is not an extension is said, and nothing is shown.
 #[test]
 fn a_file_that_is_not_an_extension_is_said_in_the_pane() {
-    let broken = std::env::temp_dir().join(format!("hzb-broken-{}.wasm", std::process::id()));
-    std::fs::write(&broken, b"not a component").unwrap();
-    let opened = open_at(&broken, &["rows"]);
+    let broken = tempfile::Builder::new().suffix(".wasm").tempfile().unwrap();
+    std::fs::write(broken.path(), b"not a component").unwrap();
+    let opened = open_at(broken.path(), &["rows"]);
     opened.settle();
     assert_eq!(opened.all("failed").len(), 1);
     assert!(opened.all("row").is_empty());
-    let _ = std::fs::remove_file(&broken);
 }
 
 /// A preview of a copy of the fixture, to replace without touching the
-/// build's, its rows shown: the preview, the copy's directory and file.
-fn a_preview_of_a_copy() -> (Opened, PathBuf, PathBuf) {
-    let copy = std::env::temp_dir().join(format!("hzb-preview-{}", std::process::id()));
-    std::fs::create_dir_all(&copy).unwrap();
-    let file = copy.join("extension.wasm");
+/// build's, its rows shown: the preview and the copy's file.
+fn a_preview_of_a_copy() -> (Opened, PathBuf) {
+    let copy = support::scratch();
+    let file = copy.path().join("extension.wasm");
     std::fs::copy(fixture(), &file).unwrap();
-    let opened = open_at(&file, &["rows"]);
+    let mut opened = open_at(&file, &["rows"]);
     opened.until("the rows", || !opened.titles().is_empty());
-    (opened, copy, file)
+    opened._scratch.push(copy);
+    (opened, file)
 }
 
 /// A build writes the file anew: what was shown stays until the new one is
 /// read, and then the new one is shown.
 #[test]
 fn an_extension_s_file_replaced_is_read_and_shown_again() {
-    let (opened, copy, file) = a_preview_of_a_copy();
+    let (opened, file) = a_preview_of_a_copy();
     let first = opened.all("shown")[0];
-    std::fs::copy(fixture(), copy.join("next.wasm")).unwrap();
-    std::fs::rename(copy.join("next.wasm"), &file).unwrap();
+    let next = file.with_file_name("next.wasm");
+    std::fs::copy(fixture(), &next).unwrap();
+    std::fs::rename(&next, &file).unwrap();
     opened.until("the file read again", || {
         opened
             .all("shown")
@@ -462,19 +465,17 @@ fn an_extension_s_file_replaced_is_read_and_shown_again() {
     });
     opened.until("the rows again", || !opened.titles().is_empty());
     assert_eq!(opened.all("shown").len(), 1);
-    let _ = std::fs::remove_dir_all(&copy);
 }
 
 /// Asked to, a preview reads its file again.
 #[test]
 fn a_preview_asked_to_reads_its_file_again() {
-    let (opened, copy, _) = a_preview_of_a_copy();
+    let (opened, _) = a_preview_of_a_copy();
     let shown = opened.all("shown")[0];
     opened.preview.reload();
     opened.until("a reload", || {
         opened.all("shown").first().is_some_and(|now| *now != shown)
     });
-    let _ = std::fs::remove_dir_all(&copy);
 }
 
 #[test]
@@ -541,6 +542,7 @@ impl InTheShell {
             preview: Preview::new(signal(None).0, Background::default(), Wake::default()),
             // (The shell's: the previews are in its panes.)
             root: top,
+            _scratch: Vec::new(),
         };
         Self { opened, shell }
     }

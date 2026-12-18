@@ -197,9 +197,8 @@ fn the_status_bar_is_the_extension_of_its_name() {
 fn a_status_bar_used_in_place_of_the_shells_is_shown_there() {
     // Another file of the status bar: what `horizon extension use` takes
     // in while the bar is being written.
-    let directory = std::env::temp_dir().join(format!("hzb-status-bar-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).unwrap();
-    let tried = directory.join("tried.wasm");
+    let directory = support::scratch();
+    let tried = directory.path().join("tried.wasm");
     let built =
         support::package_dir().join("target/wasm32-wasip3/debug/horizon_status_bar_plugin.wasm");
     std::fs::copy(built, &tried).unwrap();
@@ -219,5 +218,4 @@ fn a_status_bar_used_in_place_of_the_shells_is_shown_there() {
         let now = opened.all("status-bar");
         now.len() == 1 && now != before && opened.bar().starts_with("ctrl+'")
     });
-    std::fs::remove_dir_all(&directory).unwrap();
 }

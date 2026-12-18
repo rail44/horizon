@@ -249,30 +249,22 @@ impl Opened {
 
 /// A repository and a directory outside one, to work in.
 struct Places {
-    base: PathBuf,
+    _base: tempfile::TempDir,
     letters: PathBuf,
     notes: PathBuf,
 }
 
 impl Places {
-    fn made(name: &str) -> Self {
-        let base =
-            std::env::temp_dir().join(format!("horizon-sessions-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        let (letters, notes) = (base.join("letters"), base.join("notes"));
+    fn made() -> Self {
+        let base = support::scratch();
+        let (letters, notes) = (base.path().join("letters"), base.path().join("notes"));
         std::fs::create_dir_all(letters.join(".git")).unwrap();
         std::fs::create_dir_all(&notes).unwrap();
         Self {
-            base,
+            _base: base,
             letters,
             notes,
         }
-    }
-}
-
-impl Drop for Places {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.base);
     }
 }
 
@@ -394,7 +386,7 @@ fn the_list_beside_the_terminal() -> (
     horizon_workspace::PaneId,
     horizon_workspace::PaneId,
 ) {
-    let (opened, places, made) = listing("cursor");
+    let (opened, places, made) = listing();
     let list = opened.model(|model| model.cursor_pane_id().unwrap());
     let terminal = opened.model(|model| model.pane_location_for_session(made.first).unwrap());
     opened.key_with(Key::Character("'".into()), Modifiers::CONTROL);
@@ -674,7 +666,7 @@ fn the_chosen_sessions_tab_in_another_group_is_shown() {
 #[test]
 fn over_the_workspace_in_the_mode_the_lists_cursor_is_the_one_shown() {
     let opened = open();
-    let places = Places::made("over-mode");
+    let places = Places::made();
     let made = make(&opened, &places);
     let terminal = opened.model(|model| model.pane_location_for_session(made.first).unwrap());
     let element = opened
@@ -723,9 +715,9 @@ fn over_the_workspace_in_the_mode_the_lists_cursor_is_the_one_shown() {
 
 /// The list in a pane over the sessions [`make`] makes, its five rows
 /// drawn, with the keys: the shell, the places and the sessions.
-fn listing(name: &str) -> (Opened, Places, Made) {
+fn listing() -> (Opened, Places, Made) {
     let opened = open();
-    let places = Places::made(name);
+    let places = Places::made();
     let made = make(&opened, &places);
     opened.list();
     opened.until("the rows", || opened.titles().len() == 5);
@@ -737,7 +729,7 @@ fn listing(name: &str) -> (Opened, Places, Made) {
 /// after them.
 #[test]
 fn the_sessions_are_listed_by_project_with_what_waits_first() {
-    let (opened, _places, _) = listing("listed");
+    let (opened, _places, _) = listing();
     assert_eq!(
         opened.titles(),
         ["build", "measure", "tests", "shell", "wiki"]
@@ -754,7 +746,7 @@ fn the_sessions_are_listed_by_project_with_what_waits_first() {
 /// and since when, and under it its kind, state and words.
 #[test]
 fn each_row_says_what_its_session_is_and_does() {
-    let (opened, _places, _) = listing("rows");
+    let (opened, _places, _) = listing();
     let rows = opened.texts("label");
     assert!(
         rows[0].starts_with("build") && rows[0].ends_with("rad · approval · Run bash"),
@@ -778,7 +770,7 @@ fn each_row_says_what_its_session_is_and_does() {
 /// icon's corner, in the state's color, turning while it is at work.
 #[test]
 fn a_row_is_shown_by_its_kinds_icon_with_its_state_on_the_corner() {
-    let (opened, _places, _) = listing("icons");
+    let (opened, _places, _) = listing();
     let leads = opened.nodes("lead");
     // What a lead draws: its shapes (a path by what it draws), and its
     // badge's classes.
@@ -833,7 +825,7 @@ fn a_row_is_shown_by_its_kinds_icon_with_its_state_on_the_corner() {
 
 #[test]
 fn a_row_is_as_tall_whatever_its_session_is_doing_or_says() {
-    let (opened, _places, _) = listing("heights");
+    let (opened, _places, _) = listing();
     let tall: Vec<i64> = (opened.nodes("row").into_iter())
         .map(|row| opened.bounds(row).3.round() as i64)
         .collect();
@@ -842,7 +834,7 @@ fn a_row_is_as_tall_whatever_its_session_is_doing_or_says() {
 
 #[test]
 fn the_lists_cursor_starts_on_the_session_the_focus_was_on() {
-    let (opened, _places, _) = listing("cursor");
+    let (opened, _places, _) = listing();
     assert_eq!(opened.chosen().as_deref(), Some("shell"));
 }
 
@@ -850,7 +842,7 @@ fn the_lists_cursor_starts_on_the_session_the_focus_was_on() {
 /// top stays.
 #[test]
 fn the_keys_step_and_go_to_the_next_that_waits_round_the_list() {
-    let (opened, _places, _) = listing("keys");
+    let (opened, _places, _) = listing();
     opened.choose("build");
     opened.character("j");
     assert_eq!(opened.chosen().as_deref(), Some("measure"));
@@ -868,7 +860,7 @@ fn the_keys_step_and_go_to_the_next_that_waits_round_the_list() {
 /// takes it back.
 #[test]
 fn a_search_finds_by_what_a_row_says_and_escape_takes_it_back() {
-    let (opened, _places, _) = listing("search");
+    let (opened, _places, _) = listing();
     opened.character("/");
     opened.until("the field", || !opened.texts("search").is_empty());
     opened.commit("codex");
@@ -881,7 +873,7 @@ fn a_search_finds_by_what_a_row_says_and_escape_takes_it_back() {
 /// with another.
 #[test]
 fn a_search_finds_only_the_sessions_that_match() {
-    let (opened, _places, _) = listing("search-only");
+    let (opened, _places, _) = listing();
     opened.character("/");
     opened.until("the field", || !opened.texts("search").is_empty());
     opened.commit("claude working");
@@ -892,7 +884,7 @@ fn a_search_finds_only_the_sessions_that_match() {
 /// taken back, the row chosen before is chosen again.
 #[test]
 fn a_search_chooses_the_first_found_and_escape_chooses_the_row_from_before() {
-    let (opened, _places, _) = listing("search-first");
+    let (opened, _places, _) = listing();
     opened.choose("shell");
     opened.character("/");
     opened.until("the field", || !opened.texts("search").is_empty());
@@ -910,7 +902,7 @@ fn a_search_chooses_the_first_found_and_escape_chooses_the_row_from_before() {
 /// rest, and goes below what still works.
 #[test]
 fn the_list_follows_the_model_as_it_changes() {
-    let (opened, _places, made) = listing("follows");
+    let (opened, _places, made) = listing();
     (opened.shell.set_model).update(|model| _ = model.mark_session_seen(made.finished));
     opened.until("the order", || {
         opened.titles() == ["build", "tests", "measure", "shell", "wiki"]
@@ -920,9 +912,9 @@ fn the_list_follows_the_model_as_it_changes() {
 
 /// The list in a pane, with the window's bar, over the sessions [`make`]
 /// makes.
-fn listing_with_the_bar(name: &str) -> (Opened, Places, Made) {
+fn listing_with_the_bar() -> (Opened, Places, Made) {
     let opened = open_with_the_bar();
-    let places = Places::made(name);
+    let places = Places::made();
     let made = make(&opened, &places);
     opened.list();
     opened.until("the rows", || opened.titles().len() == 5);
@@ -941,7 +933,7 @@ impl Opened {
 /// place.
 #[test]
 fn a_session_is_ended_on_y_and_the_choice_goes_to_what_took_its_place() {
-    let (opened, _places, made) = listing_with_the_bar("ended-one");
+    let (opened, _places, made) = listing_with_the_bar();
     opened.choose("tests");
     opened.character("x");
     let asked = opened.question();
@@ -962,7 +954,7 @@ fn a_session_is_ended_on_y_and_the_choice_goes_to_what_took_its_place() {
 /// session changes after it.
 #[test]
 fn an_ended_sessions_choice_stays_on_its_place_when_another_session_changes() {
-    let (opened, _places, made) = listing_with_the_bar("ended-place-kept");
+    let (opened, _places, made) = listing_with_the_bar();
     opened.choose("tests");
     opened.character("x");
     let asked = opened.question();
@@ -988,7 +980,7 @@ fn an_ended_sessions_choice_stays_on_its_place_when_another_session_changes() {
 /// `t`: a terminal where the chosen session works, in a tab of its own.
 #[test]
 fn a_terminal_is_opened_where_the_chosen_session_works() {
-    let (opened, _places, _) = listing("terminal");
+    let (opened, _places, _) = listing();
     opened.choose("build");
     let tabs = opened.model(Workspace::tab_count);
     opened.character("t");
@@ -1001,7 +993,7 @@ fn a_terminal_is_opened_where_the_chosen_session_works() {
 /// with the keys, and the list is still there.
 #[test]
 fn the_chosen_session_is_gone_to_beside_the_list() {
-    let (opened, _places, made) = listing("gone-to");
+    let (opened, _places, made) = listing();
     let shown = |session: SessionId| {
         opened.model(|model| model.pane_location_for_session(session).is_some())
     };
@@ -1037,7 +1029,7 @@ impl Opened {
 /// to it, each with its key.
 #[test]
 fn a_right_click_on_a_row_chooses_it_and_opens_its_menu() {
-    let (opened, _places, _) = listing("menu");
+    let (opened, _places, _) = listing();
     opened.press("title", "tests", true);
     assert_eq!(opened.chosen().as_deref(), Some("tests"));
     assert_eq!(
@@ -1053,7 +1045,7 @@ fn a_right_click_on_a_row_chooses_it_and_opens_its_menu() {
 /// button.
 #[test]
 fn a_menus_item_does_what_its_key_does() {
-    let (opened, _places, made) = listing("item");
+    let (opened, _places, made) = listing();
     opened.press("title", "build", true);
     opened.press("item", "Terminate", false);
     assert!(opened.texts("item").is_empty());
@@ -1072,7 +1064,7 @@ fn a_menus_item_does_what_its_key_does() {
 /// dialog's button.
 #[test]
 fn a_rows_menu_button_opens_its_menu_and_ends_its_session() {
-    let (opened, _places, made) = listing("trigger");
+    let (opened, _places, made) = listing();
     opened.press("title", "tests", true);
     opened.key(Key::Named(NamedKey::Escape));
     assert!(opened.texts("item").is_empty());
@@ -1083,7 +1075,7 @@ fn a_rows_menu_button_opens_its_menu_and_ends_its_session() {
 /// waits round the list from there.
 #[test]
 fn an_ended_sessions_place_has_the_cursor() {
-    let (opened, _places, made) = listing("ended-place");
+    let (opened, _places, made) = listing();
     opened.press("title", "tests", true);
     opened.key(Key::Named(NamedKey::Escape));
     opened.end_tests_by_its_menu(&made);
@@ -1095,7 +1087,7 @@ fn an_ended_sessions_place_has_the_cursor() {
 /// A click on a row goes to its session.
 #[test]
 fn a_click_on_a_row_goes_to_its_session() {
-    let (opened, _places, made) = listing("click");
+    let (opened, _places, made) = listing();
     assert!(!opened.model(|model| model.pane_location_for_session(made.finished).is_some()));
     opened.press("title", "measure", false);
     opened.until("the session's pane", || {
@@ -1106,7 +1098,7 @@ fn a_click_on_a_row_goes_to_its_session() {
 #[test]
 fn a_session_is_ended_with_the_pointer_as_a_window_has_it() {
     let opened = open();
-    let places = Places::made("frames");
+    let places = Places::made();
     let made = make(&opened, &places);
     opened.list();
     opened.until("the rows", || opened.titles().len() == 5);
@@ -1126,9 +1118,9 @@ fn a_session_is_ended_with_the_pointer_as_a_window_has_it() {
 /// The list over the workspace, as `Manage Sessions` puts it there, over
 /// the sessions [`make`] makes, with the window's bar: the shell, the
 /// places and the sessions. It has the keys.
-fn managing(name: &str) -> (Opened, Places, Made) {
+fn managing() -> (Opened, Places, Made) {
     let opened = open_with_the_bar();
-    let places = Places::made(name);
+    let places = Places::made();
     let made = make(&opened, &places);
     opened.manage_laid_out();
     (opened, places, made)
@@ -1159,7 +1151,7 @@ impl Opened {
 /// shell's lists over the workspace are.
 #[test]
 fn the_session_manager_is_the_list_over_the_workspace() {
-    let (opened, _places, _) = managing("managed");
+    let (opened, _places, _) = managing();
     assert_eq!(
         opened.titles(),
         ["build", "measure", "tests", "shell", "wiki"]
@@ -1173,7 +1165,7 @@ fn the_session_manager_is_the_list_over_the_workspace() {
 /// The bar says the list's keys, and what leaves it.
 #[test]
 fn the_session_managers_keys_are_in_the_bar() {
-    let (opened, _places, _) = managing("managed-keys");
+    let (opened, _places, _) = managing();
     opened.until("the list's keys in the bar", || {
         let bar = opened.bar();
         bar.starts_with("j/kmove") && bar.ends_with("escclose")
@@ -1182,7 +1174,7 @@ fn the_session_managers_keys_are_in_the_bar() {
 
 #[test]
 fn the_session_managers_cursor_starts_on_the_session_with_the_focus() {
-    let (opened, _places, _) = managing("managed-cursor");
+    let (opened, _places, _) = managing();
     assert_eq!(opened.chosen().as_deref(), Some("shell"));
 }
 
@@ -1190,7 +1182,7 @@ fn the_session_managers_cursor_starts_on_the_session_with_the_focus() {
 /// is over the workspace already, and the list stays.
 #[test]
 fn a_session_ended_from_the_session_manager_is_asked_over_it_and_it_stays() {
-    let (opened, _places, made) = managing("managed-ended");
+    let (opened, _places, made) = managing();
     opened.choose("tests");
     opened.character("x");
     opened.until("the question", || opened.asked().is_some());
@@ -1206,7 +1198,7 @@ fn a_session_ended_from_the_session_manager_is_asked_over_it_and_it_stays() {
 /// and the list is left, with what carried the command out.
 #[test]
 fn a_session_gone_to_from_the_session_manager_is_beside_the_active_pane() {
-    let (opened, _places, made) = managing("managed-gone-to");
+    let (opened, _places, made) = managing();
     let panes = || opened.model(|model| model.all_pane_ids().len());
     assert_eq!(panes(), 1);
     opened.choose("measure");
@@ -1224,7 +1216,7 @@ fn a_session_gone_to_from_the_session_manager_is_beside_the_active_pane() {
 /// the pane that had them.
 #[test]
 fn escape_leaves_the_session_manager_with_a_search_under_way() {
-    let (opened, _places, made) = managing("managed-escape");
+    let (opened, _places, made) = managing();
     opened.character("/");
     opened.until("the field", || !opened.texts("search").is_empty());
     opened.commit("measure");
@@ -1237,7 +1229,7 @@ fn escape_leaves_the_session_manager_with_a_search_under_way() {
 /// Asked for again, the list is as it is first shown.
 #[test]
 fn the_session_manager_asked_for_again_is_as_it_is_first_shown() {
-    let (opened, _places, _) = managing("managed-again");
+    let (opened, _places, _) = managing();
     opened.character("/");
     opened.until("the field", || !opened.texts("search").is_empty());
     opened.commit("measure");
@@ -1253,7 +1245,7 @@ fn the_session_manager_asked_for_again_is_as_it_is_first_shown() {
 /// so does a press beside the dialog.
 #[test]
 fn escape_or_a_press_beside_the_question_answers_it_and_the_session_manager_stays() {
-    let (opened, _places, _) = managing("managed-question");
+    let (opened, _places, _) = managing();
     opened.character("x");
     opened.until("the question", || opened.asked().is_some());
     opened.key(Key::Named(NamedKey::Escape));
@@ -1273,7 +1265,7 @@ fn escape_or_a_press_beside_the_question_answers_it_and_the_session_manager_stay
 /// A terminal opened where a session works leaves the list too.
 #[test]
 fn a_terminal_opened_from_the_session_manager_leaves_it() {
-    let (opened, _places, _) = managing("managed-terminal");
+    let (opened, _places, _) = managing();
     let tabs = opened.model(Workspace::tab_count);
     opened.character("t");
     opened.left();
@@ -1425,7 +1417,7 @@ fn a_layout_with_no_place_for_the_workspace_closes_its_panes() {
 #[test]
 fn a_working_sessions_badge_turns() {
     let opened = open();
-    let places = Places::made("turning");
+    let places = Places::made();
     let _made = make(&opened, &places);
     opened.list();
     opened.until("the rows", || opened.titles().len() == 5);
@@ -1462,7 +1454,7 @@ fn paint_the_list() {
         config: horizon_config::load().clone(),
         ..Opening::default()
     });
-    let places = Places::made("painted");
+    let places = Places::made();
     make(&opened, &places);
     match std::env::var_os("HORIZON_SESSIONS_MODAL") {
         Some(_) => opened.manage(),
@@ -1498,7 +1490,7 @@ fn menu_if_asked(opened: &Opened) {
 fn the_list_left_of_the_group() -> (Opened, Places, Made, horizon_workspace::PaneId) {
     use horizon_workspace::{PluginPane, Side};
     let opened = open();
-    let places = Places::made("left");
+    let places = Places::made();
     let made = make(&opened, &places);
     opened.shell.set_model.update(|model| {
         model.enter_workspace_mode();
@@ -1581,7 +1573,7 @@ fn paint_the_sidebar() {
     opening.config.ui = mine.ui.clone();
     opening.config.terminal = mine.terminal.clone();
     let opened = open_with(opening);
-    let places = Places::made("sidebar");
+    let places = Places::made();
     make(&opened, &places);
     opened.until("the list", || lists(&opened).len() == 1);
     opened.until("the rows", || opened.titles().len() == 5);
@@ -1593,7 +1585,7 @@ fn paint_the_sidebar() {
 /// list's, which are typed and searched for.
 #[test]
 fn in_the_search_field_the_bar_says_its_keys_and_a_typed_key_is_searched_for() {
-    let (opened, _places, _) = listing_with_the_bar("searched");
+    let (opened, _places, _) = listing_with_the_bar();
     opened.until("the list's keys", || {
         opened.bar().starts_with("j/kmoveentergo to")
     });
@@ -1612,7 +1604,7 @@ fn in_the_search_field_the_bar_says_its_keys_and_a_typed_key_is_searched_for() {
 /// Done with the search, the list's keys are the bar's again.
 #[test]
 fn done_with_the_search_the_lists_keys_are_the_bars_again() {
-    let (opened, _places, _) = listing_with_the_bar("searched-done");
+    let (opened, _places, _) = listing_with_the_bar();
     opened.character("/");
     opened.until("the field's keys", || {
         opened.bar().starts_with("enterdoneescclear")

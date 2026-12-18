@@ -596,9 +596,8 @@ fn a_composition_ends_as_the_field_is_left() {
 /// use; a page from elsewhere neither uses one nor leads to one.
 #[test]
 fn a_file_is_for_a_page_that_is_one() {
-    let directory = std::env::temp_dir().join(format!("hzb-web-files-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).unwrap();
-    let place = format!("file://{}", directory.display());
+    let directory = support::scratch();
+    let place = format!("file://{}", directory.path().display());
     let page = format!(
         r#"<!doctype html><title>Local</title><style>
             body {{ margin: 0; }}
@@ -607,8 +606,12 @@ fn a_file_is_for_a_page_that_is_one() {
         </style><link rel="stylesheet" href="{place}/red.css">
         <div class="band"></div><a href="{place}/page.html">the file</a>"#
     );
-    std::fs::write(directory.join("red.css"), ".band { background: red; }").unwrap();
-    std::fs::write(directory.join("page.html"), &page).unwrap();
+    std::fs::write(
+        directory.path().join("red.css"),
+        ".band { background: red; }",
+    )
+    .unwrap();
+    std::fs::write(directory.path().join("page.html"), &page).unwrap();
     let opened = open_at(format!("{place}/page.html"), vec![engine()]);
     opened.until("the file's color", || opened.color(20., 20.) == RED);
     drop(opened);
@@ -635,14 +638,14 @@ fn a_file_is_for_a_page_that_is_one() {
     opened.until("that it may not", || opened.says("may not open file:"));
     assert_eq!(opened.title(), "Remote");
     assert_eq!(opened.color(20., 20.), BLUE);
-    let _ = std::fs::remove_dir_all(directory);
 }
 
 /// The images of a page that is left are let go of.
 #[test]
 fn a_pages_images_are_let_go_of_with_it() {
     use horizon_drawing::FromProgram;
-    let kept = std::env::temp_dir().join(format!("hzb-web-images-{}", std::process::id()));
+    let scratch = support::scratch();
+    let kept = scratch.path().join("output");
     let opened = open_at(
         format!("{}/pictured.html", served("")),
         keeping_its_output(&kept),
@@ -671,7 +674,6 @@ fn a_pages_images_are_let_go_of_with_it() {
         images() == "+-+"
     });
     drop(opened);
-    let _ = std::fs::remove_file(kept);
 }
 
 /// The engine, its output copied to the file `kept`.
@@ -709,7 +711,8 @@ fn written(kept: &std::path::Path) -> (usize, usize) {
 /// nobody sees it: in a tab that is not shown.
 #[test]
 fn a_picture_waits_for_the_last_to_be_painted() {
-    let kept = std::env::temp_dir().join(format!("hzb-web-written-{}", std::process::id()));
+    let scratch = support::scratch();
+    let kept = scratch.path().join("output");
     let page = format!("{}/ticking.html", served(""));
     let opened = open_at(page, keeping_its_output(&kept));
     let pictures = || written(&kept).0;
@@ -740,7 +743,6 @@ fn a_picture_waits_for_the_last_to_be_painted() {
     paint(&opened.app);
     opened.until("the next picture, shown again", || pictures() == 3);
     drop(opened);
-    let _ = std::fs::remove_file(kept);
 }
 
 /// The shell's own chords are the shell's, also while the keys go to the
@@ -755,7 +757,8 @@ fn a_chord_of_the_shells_is_not_the_programs() {
 
 #[test]
 fn the_program_ends_with_its_pane() {
-    let ended = std::env::temp_dir().join(format!("hzb-web-ended-{}", std::process::id()));
+    let scratch = support::scratch();
+    let ended = scratch.path().join("ended");
     let script = r#""$0"; : > "$1""#.to_string();
     let program = vec![
         "sh".to_string(),
@@ -769,7 +772,6 @@ fn the_program_ends_with_its_pane() {
     assert!(!ended.exists());
     opened.shell.execute(CommandId::CloseActiveTab);
     opened.until("the program's end", || ended.exists());
-    let _ = std::fs::remove_file(ended);
 }
 
 /// A program that ends, or writes what is no message, leaves the shell as

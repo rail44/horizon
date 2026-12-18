@@ -103,12 +103,8 @@ struct Opened {
     /// The test's own directory, gone with it.
     scratch: PathBuf,
     asked: Asked,
-}
-
-impl Drop for Opened {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.scratch);
-    }
+    /// The directory itself, dropped after the app and the shell.
+    _scratch: tempfile::TempDir,
 }
 
 impl Driven for Opened {
@@ -138,12 +134,11 @@ enum Kept {
 /// outcome and how sure it is of it. The flow `reviewed` is `definition`,
 /// kept where `kept` says.
 fn open(
-    name: &str,
     kept: Kept,
     definition: &str,
     decides: impl Fn(&Value, usize) -> (&'static str, f64) + Send + Sync + 'static,
 ) -> Opened {
-    open_routed(name, kept, definition, "", decides)
+    open_routed(kept, definition, "", decides)
 }
 
 /// Two routes: the default agent as it starts, and the agent `other`
@@ -166,14 +161,13 @@ options = { model = "beta-1", effort = "low" }
 /// answers begin `other: `. A decision the test names `!500` is an
 /// answer the decision model fails to give.
 fn open_routed(
-    name: &str,
     kept: Kept,
     definition: &str,
     routes: &str,
     decides: impl Fn(&Value, usize) -> (&'static str, f64) + Send + Sync + 'static,
 ) -> Opened {
-    let scratch = std::env::temp_dir().join(format!("hzb-flows-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&scratch);
+    let scratch_dir = support::scratch();
+    let scratch = scratch_dir.path().to_path_buf();
     let project = scratch.join("project");
     let config_file = scratch.join("config").join("config.toml");
     let flows = match kept {
@@ -323,6 +317,7 @@ fn open_routed(
         shell,
         scratch,
         asked,
+        _scratch: scratch_dir,
     };
     // (The extensions are read once the shell is drawn.)
     opened.until("the extensions", || opened.shell.extensions_read());
@@ -592,7 +587,7 @@ impl Opened {
 /// the flow goes where the definition says for that.
 #[test]
 fn a_flow_is_carried_from_step_to_step_to_its_end() {
-    let opened = open("carried", Kept::InProject, REVIEWED, reviewing);
+    let opened = open(Kept::InProject, REVIEWED, reviewing);
     let session = opened.started("add a flag");
     let (hosted, _) = opened.until_doing(session, "finished");
     assert!(hosted.finished && !hosted.working, "{hosted:?}");
@@ -660,7 +655,7 @@ fn a_flow_is_carried_from_step_to_step_to_its_end() {
 /// project has none of that name.
 #[test]
 fn a_flow_kept_beside_the_config_file_is_found() {
-    let opened = open("beside", Kept::BesideConfig, REVIEWED, passing);
+    let opened = open(Kept::BesideConfig, REVIEWED, passing);
     let session = opened.started("");
     opened.until_doing(session, "finished");
 }
@@ -669,7 +664,7 @@ fn a_flow_kept_beside_the_config_file_is_found() {
 /// on its person, and why.
 #[test]
 fn a_flow_stops_where_its_session_asks() {
-    let opened = open("asks", Kept::InProject, REVIEWED, |_, _| ("asks", 0.9));
+    let opened = open(Kept::InProject, REVIEWED, |_, _| ("asks", 0.9));
     let session = opened.started("add a flag");
     let (hosted, detail) = opened.until_doing(session, "stopped");
     assert_eq!(hosted.attention, Some(Attention::Input));
@@ -686,7 +681,7 @@ fn a_flow_stops_where_its_session_asks() {
 /// An end the decision model is not sure enough of stops the flow.
 #[test]
 fn a_flow_stops_at_an_end_not_told_surely() {
-    let opened = open("unsure", Kept::InProject, REVIEWED, |_, _| ("done", 0.5));
+    let opened = open(Kept::InProject, REVIEWED, |_, _| ("done", 0.5));
     let session = opened.started("");
     let (hosted, detail) = opened.until_doing(session, "stopped");
     assert_eq!(hosted.attention, Some(Attention::Blocked));
@@ -703,7 +698,7 @@ fn a_flow_stops_at_a_step_run_as_often_as_it_may_be() {
         Some(_) => ("findings", 0.95),
         None => ("done", 0.95),
     };
-    let opened = open("max", Kept::InProject, REVIEWED, finds);
+    let opened = open(Kept::InProject, REVIEWED, finds);
     let session = opened.started("");
     let (hosted, detail) = opened.until_doing(session, "stopped");
     assert_eq!(hosted.attention, Some(Attention::Blocked));
@@ -719,7 +714,7 @@ fn a_flow_stops_at_a_step_run_as_often_as_it_may_be() {
 #[test]
 fn a_flow_that_cannot_be_carried_out_is_not_started() {
     let wrong = REVIEWED.replace("next = \"review\"\nmax = 2", "next = \"reviews\"\nmax = 2");
-    let opened = open("wrong", Kept::InProject, &wrong, |_, _| ("done", 0.9));
+    let opened = open(Kept::InProject, &wrong, |_, _| ("done", 0.9));
     let answer = opened.start("add a flag");
     let EnvelopeBody::Error(error) = &answer else {
         panic!("{answer:?}");
@@ -737,7 +732,7 @@ fn a_flow_that_cannot_be_carried_out_is_not_started() {
 /// work in.
 #[test]
 fn a_flow_written_out_is_started_where_it_was_asked_for() {
-    let opened = open("written", Kept::BesideConfig, "", passing);
+    let opened = open(Kept::BesideConfig, "", passing);
     let definition: Value =
         serde_json::to_value(toml::from_str::<toml::Table>(REVIEWED).unwrap()).unwrap();
     let named = json!({ "definition": definition.to_string(), "prompt": "add a flag" });
@@ -760,7 +755,7 @@ fn a_flow_written_out_is_started_where_it_was_asked_for() {
 /// does not take.
 #[test]
 fn a_flow_is_named_or_written_out() {
-    let opened = open("either", Kept::InProject, REVIEWED, passing);
+    let opened = open(Kept::InProject, REVIEWED, passing);
     let refused = |arguments: &[&str], named: Value| match opened
         .answered("new", opened.new_flow(arguments, named))
     {
@@ -783,7 +778,7 @@ fn a_flow_is_named_or_written_out() {
 /// for, and what keeps one that cannot be started from it.
 #[test]
 fn the_flows_there_are_to_start_are_listed() {
-    let opened = open("listed", Kept::InProject, REVIEWED, passing);
+    let opened = open(Kept::InProject, REVIEWED, passing);
     let kept = opened.project().join(".horizon/flows");
     std::fs::write(kept.join("broken.toml"), "start = 1").unwrap();
     let directory = opened.project().display().to_string();
@@ -817,7 +812,7 @@ fn the_flows_there_are_to_start_are_listed() {
 /// its log has it: here, its first step entered and nothing asked yet.
 #[test]
 fn a_flow_is_carried_on_from_its_log() {
-    let opened = open("resumed", Kept::InProject, REVIEWED, passing);
+    let opened = open(Kept::InProject, REVIEWED, passing);
     let definition: Value =
         serde_json::to_value(toml::from_str::<toml::Table>(REVIEWED).unwrap()).unwrap();
     let session = SessionId::new();
@@ -854,7 +849,7 @@ fn a_flow_is_carried_on_from_its_log() {
 /// written after it are read when the flow is carried on once more.
 #[test]
 fn a_record_cut_short_loses_none_after_it() {
-    let opened = open("cut", Kept::InProject, REVIEWED, passing);
+    let opened = open(Kept::InProject, REVIEWED, passing);
     let session = SessionId::new();
     let started = opened.start_of(REVIEWED);
     // (Cut within a character: what is there of it is no text.)
@@ -880,7 +875,7 @@ fn a_record_cut_short_loses_none_after_it() {
 /// are not asked for again.
 #[test]
 fn a_finished_flows_sessions_left_over_are_ended() {
-    let opened = open("left-over", Kept::InProject, REVIEWED, passing);
+    let opened = open(Kept::InProject, REVIEWED, passing);
     let writer = opened.answered(
         "new",
         json!({
@@ -920,9 +915,7 @@ fn a_finished_flows_sessions_left_over_are_ended() {
 /// the sessions it started end.
 #[test]
 fn a_flow_terminated_is_let_go_of() {
-    let opened = open("terminated", Kept::InProject, REVIEWED, |_, _| {
-        ("asks", 0.9)
-    });
+    let opened = open(Kept::InProject, REVIEWED, |_, _| ("asks", 0.9));
     let session = opened.started("add a flag");
     opened.until_doing(session, "stopped");
     assert!(opened.shell.keeps_hosted(session));
@@ -943,7 +936,7 @@ fn a_stopped_flow_goes_on_once_its_session_is_answered() {
         0 => ("asks", 0.9),
         _ => passing(body, before),
     };
-    let opened = open("answered", Kept::InProject, REVIEWED, decides);
+    let opened = open(Kept::InProject, REVIEWED, decides);
     let session = opened.started("add a flag");
     opened.until_doing(session, "stopped");
     let text = opened.text();
@@ -999,7 +992,7 @@ fn a_stopped_flow_goes_on_once_its_session_is_answered() {
 #[test]
 fn a_flow_says_its_session_waits_for_an_approval() {
     let asks = REVIEWED.replace("prompt = \"Write the change.\"", "prompt = \"ask\"");
-    let opened = open("approval", Kept::InProject, &asks, passing);
+    let opened = open(Kept::InProject, &asks, passing);
     let session = opened.started("");
     let (hosted, detail) = opened.until_summary(session, "the approval asked for", |hosted, _| {
         hosted.attention.is_some()
@@ -1024,15 +1017,10 @@ fn a_flow_says_its_session_waits_for_an_approval() {
 /// its session to be answered.
 #[test]
 fn a_stopped_flow_resumed_waits_to_be_answered() {
-    let opened = open(
-        "stopped-resumed",
-        Kept::InProject,
-        REVIEWED,
-        |body, before| match before {
-            0 => ("asks", 0.9),
-            _ => passing(body, before),
-        },
-    );
+    let opened = open(Kept::InProject, REVIEWED, |body, before| match before {
+        0 => ("asks", 0.9),
+        _ => passing(body, before),
+    });
     let session = opened.started("add a flag");
     opened.until_doing(session, "stopped");
     let writer = opened.session_of(session, "writer");
@@ -1066,7 +1054,7 @@ fn steps_side_by_side_are_carried_out_at_once_and_waited_for() {
             false => ("done", 0.9),
         }
     };
-    let opened = open("side-by-side", Kept::InProject, SIDE_BY_SIDE, decides);
+    let opened = open(Kept::InProject, SIDE_BY_SIDE, decides);
     let session = opened.started("change both");
     let moved_from = |step: &str| {
         (opened.log(session).iter())
@@ -1146,15 +1134,12 @@ fn steps_side_by_side_are_carried_out_at_once_and_waited_for() {
 /// at side by side.
 #[test]
 fn the_session_of_a_step_named_is_opened() {
-    let opened = open(
-        "named-step",
-        Kept::InProject,
-        SIDE_BY_SIDE,
-        |body, _| match body["state"]["step"] == "Plan the change." {
+    let opened = open(Kept::InProject, SIDE_BY_SIDE, |body, _| {
+        match body["state"]["step"] == "Plan the change." {
             true => ("done", 0.9),
             false => ("asks", 0.9),
-        },
-    );
+        }
+    });
     let session = opened.started("");
     let parts = [
         "front: its session stopped to ask",
@@ -1207,7 +1192,7 @@ fn a_session_is_started_by_the_route_its_flow_names() {
             "[sessions.reviewer]",
             "[sessions.reviewer]\nroute = \"everyday\"",
         );
-    let opened = open_routed("route-named", Kept::InProject, &named, ROUTES, passing);
+    let opened = open_routed(Kept::InProject, &named, ROUTES, passing);
     let session = opened.started("add a flag");
     opened.until_doing(session, "finished");
 
@@ -1250,20 +1235,14 @@ fn a_session_is_started_by_the_route_its_flow_names() {
 /// the model is not sure enough.
 #[test]
 fn a_route_is_picked_for_what_a_session_is_asked_first() {
-    let opened = open_routed(
-        "route-picked",
-        Kept::InProject,
-        REVIEWED,
-        ROUTES,
-        |body, _| {
-            let writer = body["state"]["role"] == "Writes the change.";
-            match (picks(body), writer) {
-                (true, true) => ("hard", 0.9),
-                (true, false) => ("hard", 0.3),
-                (false, _) => passing(body, 0),
-            }
-        },
-    );
+    let opened = open_routed(Kept::InProject, REVIEWED, ROUTES, |body, _| {
+        let writer = body["state"]["role"] == "Writes the change.";
+        match (picks(body), writer) {
+            (true, true) => ("hard", 0.9),
+            (true, false) => ("hard", 0.3),
+            (false, _) => passing(body, 0),
+        }
+    });
     let session = opened.started("add a flag");
     opened.until_doing(session, "finished");
 
@@ -1302,20 +1281,14 @@ fn a_route_is_picked_for_what_a_session_is_asked_first() {
 /// session is started by the first route.
 #[test]
 fn a_session_no_route_is_picked_for_is_started_by_the_first() {
-    let opened = open_routed(
-        "route-first",
-        Kept::InProject,
-        REVIEWED,
-        ROUTES,
-        |body, _| {
-            let writer = body["state"]["role"] == "Writes the change.";
-            match (picks(body), writer) {
-                (true, true) => ("!500", 0.0),
-                (true, false) => ("another", 0.9),
-                (false, _) => passing(body, 0),
-            }
-        },
-    );
+    let opened = open_routed(Kept::InProject, REVIEWED, ROUTES, |body, _| {
+        let writer = body["state"]["role"] == "Writes the change.";
+        match (picks(body), writer) {
+            (true, true) => ("!500", 0.0),
+            (true, false) => ("another", 0.9),
+            (false, _) => passing(body, 0),
+        }
+    });
     let session = opened.started("add a flag");
     opened.until_doing(session, "finished");
     let by = |name: &str| {
@@ -1344,7 +1317,7 @@ fn the_only_route_is_every_sessions() {
         suits = "Any work."
         agent = "other"
     "#;
-    let opened = open_routed("route-only", Kept::InProject, REVIEWED, only, passing);
+    let opened = open_routed(Kept::InProject, REVIEWED, only, passing);
     let session = opened.started("add a flag");
     opened.until_doing(session, "finished");
     let by = |name: &str| (name.to_string(), "hard".to_string(), "only".to_string());
@@ -1356,7 +1329,7 @@ fn the_only_route_is_every_sessions() {
 #[test]
 fn a_flow_of_a_route_the_settings_do_not_have_is_not_started() {
     let named = REVIEWED.replace("[sessions.writer]", "[sessions.writer]\nroute = \"cheap\"");
-    let opened = open_routed("route-unknown", Kept::InProject, &named, ROUTES, passing);
+    let opened = open_routed(Kept::InProject, &named, ROUTES, passing);
     let answer = opened.start("add a flag");
     let EnvelopeBody::Error(error) = &answer else {
         panic!("{answer:?}");
@@ -1379,7 +1352,7 @@ fn a_route_whose_option_is_refused_fails_the_step() {
         suits = "Any work."
         options = { model = "alpha-2", speed = "fast" }
     "#;
-    let opened = open_routed("route-refused", Kept::InProject, REVIEWED, refused, passing);
+    let opened = open_routed(Kept::InProject, REVIEWED, refused, passing);
     let session = opened.started("add a flag");
     let (hosted, detail) = opened.until_doing(session, "stopped");
     assert_eq!(hosted.attention, Some(Attention::Failed));
@@ -1417,7 +1390,7 @@ name = "slow"
 suits = "Any work."
 options = { model = "never" }
 "#;
-    let opened = open_routed("given-up-early", Kept::InProject, REVIEWED, waits, passing);
+    let opened = open_routed(Kept::InProject, REVIEWED, waits, passing);
     let session = opened.started("add a flag");
     opened.until("the option asked for", || !opened.options_set().is_empty());
     assert_eq!(opened.closed(), 0);
@@ -1435,7 +1408,7 @@ name = "everyday"
 suits = "Any work."
 agent = "horizon"
 "#;
-    let opened = open_routed("own-agent", Kept::InProject, REVIEWED, routes, passing);
+    let opened = open_routed(Kept::InProject, REVIEWED, routes, passing);
     let session = opened.started("add a flag");
     opened.until_doing(session, "finished");
 }
@@ -1444,7 +1417,7 @@ agent = "horizon"
 /// why.
 #[test]
 fn a_step_whose_prompt_is_refused_fails() {
-    let opened = open("refused", Kept::InProject, REVIEWED, passing);
+    let opened = open(Kept::InProject, REVIEWED, passing);
     let session = opened.started("refuse");
     let (hosted, detail) = opened.until_doing(session, "stopped");
     assert_eq!(hosted.attention, Some(Attention::Failed));
@@ -1459,7 +1432,7 @@ fn a_step_whose_prompt_is_refused_fails() {
 /// its repository's.
 #[test]
 fn the_flows_listed_in_a_worktree_are_its_repositorys() {
-    let opened = open("worktree", Kept::InProject, REVIEWED, passing);
+    let opened = open(Kept::InProject, REVIEWED, passing);
     std::fs::create_dir_all(opened.project().join(".git/worktrees/side")).unwrap();
     let worktree = opened.scratch.join("side");
     let flows = worktree.join(".horizon/flows");
@@ -1525,7 +1498,7 @@ impl Opened {
 #[test]
 fn a_session_kept_across_flows_is_the_next_flows_too() {
     let flow = reviewed_by_owner();
-    let opened = open_routed("kept-next", Kept::InProject, &flow, ONE_ROUTE, passing);
+    let opened = open_routed(Kept::InProject, &flow, ONE_ROUTE, passing);
     opened.declare(OWNER);
     let first = opened.started("add a flag");
     opened.until_doing(first, "finished");
@@ -1572,7 +1545,7 @@ fn a_step_waits_its_turn_at_a_session_kept_across_flows() {
         1 => ("asks", 0.9),
         _ => passing(body, before),
     };
-    let opened = open_routed("kept-waits", Kept::InProject, &flow, ONE_ROUTE, decides);
+    let opened = open_routed(Kept::InProject, &flow, ONE_ROUTE, decides);
     opened.declare(OWNER);
     let first = opened.started("add a flag");
     opened.until_doing(first, "stopped");
@@ -1604,7 +1577,7 @@ fn a_flow_given_up_lets_the_next_ask_the_session_kept() {
         1 => ("asks", 0.9),
         _ => passing(body, before),
     };
-    let opened = open_routed("kept-given-up", Kept::InProject, &flow, ONE_ROUTE, decides);
+    let opened = open_routed(Kept::InProject, &flow, ONE_ROUTE, decides);
     opened.declare(OWNER);
     let first = opened.started("add a flag");
     opened.until_doing(first, "stopped");
@@ -1628,7 +1601,7 @@ fn a_session_kept_that_ended_is_started_anew() {
         1 => ("asks", 0.9),
         _ => passing(body, before),
     };
-    let opened = open_routed("kept-ended", Kept::InProject, &flow, ONE_ROUTE, decides);
+    let opened = open_routed(Kept::InProject, &flow, ONE_ROUTE, decides);
     opened.declare(OWNER);
     let first = opened.started("add a flag");
     opened.until_doing(first, "stopped");
@@ -1661,7 +1634,7 @@ fn another_flows_turn_answers_no_stop() {
         2 => ("asks", 0.9),
         _ => passing(body, before),
     };
-    let opened = open_routed("kept-counted", Kept::InProject, &flow, ONE_ROUTE, decides);
+    let opened = open_routed(Kept::InProject, &flow, ONE_ROUTE, decides);
     opened.declare(OWNER);
     let first = opened.started("add a flag");
     opened.until_doing(first, "stopped");
@@ -1691,7 +1664,7 @@ fn another_flows_turn_answers_no_stop() {
 #[test]
 fn a_step_waits_for_the_turn_under_way_at_a_session() {
     let flow = reviewed_by_owner();
-    let opened = open_routed("kept-busy", Kept::InProject, &flow, ONE_ROUTE, passing);
+    let opened = open_routed(Kept::InProject, &flow, ONE_ROUTE, passing);
     opened.declare(OWNER);
     let first = opened.started("add a flag");
     opened.until_doing(first, "finished");
@@ -1714,7 +1687,7 @@ fn a_step_waits_for_the_turn_under_way_at_a_session() {
 #[test]
 fn a_session_kept_that_is_not_to_be_had_now_is_kept() {
     let flow = reviewed_by_owner();
-    let opened = open_routed("kept-unlisted", Kept::InProject, &flow, ONE_ROUTE, passing);
+    let opened = open_routed(Kept::InProject, &flow, ONE_ROUTE, passing);
     opened.declare(OWNER);
     let owner = uuid::Uuid::new_v4().to_string();
     let entry = json!([{
@@ -1751,7 +1724,7 @@ fn a_session_kept_that_is_not_to_be_had_now_is_kept() {
 #[test]
 fn what_keeps_the_sessions_is_not_written_over_unread() {
     let flow = reviewed_by_owner();
-    let opened = open_routed("kept-unread", Kept::InProject, &flow, ONE_ROUTE, passing);
+    let opened = open_routed(Kept::InProject, &flow, ONE_ROUTE, passing);
     opened.declare(OWNER);
     let file = opened.scratch.join("data/horizon/flows/kept.json");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -1769,7 +1742,7 @@ fn what_keeps_the_sessions_is_not_written_over_unread() {
 #[test]
 fn a_flow_of_a_session_not_kept_as_it_is_to_be_is_not_started() {
     let flow = reviewed_by_owner();
-    let opened = open_routed("kept-wrong", Kept::InProject, &flow, ONE_ROUTE, passing);
+    let opened = open_routed(Kept::InProject, &flow, ONE_ROUTE, passing);
     let refused = |opened: &Opened| {
         let answer = opened.start("add a flag");
         let EnvelopeBody::Error(error) = &answer else {
@@ -1898,7 +1871,7 @@ fn asking_first(body: &Value, _before: usize) -> (&'static str, f64) {
 /// answers it; and is told that it has finished.
 #[test]
 fn the_session_that_started_a_flow_is_told_and_answers() {
-    let opened = open("told", Kept::InProject, REVIEWED, asking_first);
+    let opened = open(Kept::InProject, REVIEWED, asking_first);
     let (_, token) = opened.upstream(&[], "hello");
     let session = opened.started_by(&token);
     let flow = session.as_uuid().to_string();
@@ -1947,13 +1920,7 @@ fn the_session_that_started_a_flow_is_told_and_answers() {
 /// A session is told of its flow between its turns, not during one.
 #[test]
 fn the_session_that_started_a_flow_is_told_once_its_turn_has_ended() {
-    let opened = open_routed(
-        "told-after",
-        Kept::InProject,
-        REVIEWED,
-        ROUTES,
-        asking_first,
-    );
+    let opened = open_routed(Kept::InProject, REVIEWED, ROUTES, asking_first);
     // (Of an agent of its own: its turn waits for an approval while the
     // flow's sessions have theirs.)
     let (upstream, token) = opened.upstream(&["other"], "ask");
@@ -1973,7 +1940,7 @@ fn the_session_that_started_a_flow_is_told_once_its_turn_has_ended() {
 /// without it.
 #[test]
 fn a_flow_goes_on_without_the_session_that_started_it() {
-    let opened = open("told-ended", Kept::InProject, REVIEWED, asking_first);
+    let opened = open(Kept::InProject, REVIEWED, asking_first);
     let (upstream, token) = opened.upstream(&[], "hello");
     let session = opened.started_by(&token);
     opened.until("told of the stop", || opened.told().len() == 1);

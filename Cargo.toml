@@ -213,6 +213,8 @@ sha2 = "0.10"
 # An agent of the ACP registry served as a tarball.
 tar = "0.4"
 bzip2 = "0.6"
+# A scratch directory or file of a test's own.
+tempfile = "3"
 
 # Scenarios that time the views a frame at a time, with no window
 # (`docs/performance-scenarios.md`). Not a test and not in the gate.

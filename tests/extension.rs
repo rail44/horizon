@@ -57,12 +57,9 @@ fn own() -> Vec<PathBuf> {
     horizon::extension::own_in(&support::package_dir().join("target/debug"))
 }
 
-/// A directory of the test's own, `name` in it, there and empty.
-fn directory(name: &str) -> PathBuf {
-    let directory = std::env::temp_dir().join(format!("hzb-ext-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&directory);
-    std::fs::create_dir_all(&directory).unwrap();
-    directory
+/// A directory of the test's own, there and empty.
+fn directory() -> tempfile::TempDir {
+    support::scratch()
 }
 
 /// A shell with the Markdown view, the one extension of its own most of
@@ -88,7 +85,11 @@ fn open_with(opening: Opening) -> Opened {
 /// but those `opening` names, and not waited for.
 fn open_alone(opening: Opening) -> Opened {
     let (app, shell, _) = support::open_shell(1200, 800, opening);
-    Opened { app, shell }
+    Opened {
+        app,
+        shell,
+        _scratch: Vec::new(),
+    }
 }
 
 /// A copy of the extension in `directory`, for a test to change: its
@@ -124,6 +125,8 @@ fn retitled(component: &Path) -> Vec<u8> {
 struct Opened {
     app: App,
     shell: Shell,
+    /// The test's own directories, dropped after the app and the shell.
+    _scratch: Vec<tempfile::TempDir>,
 }
 
 impl horizon_ui::testing::Driven for Opened {
@@ -286,14 +289,18 @@ impl Opened {
 
 /// Two pages in a directory of the test's own: `index.md`, with a link to
 /// the other and one to a file that is not Markdown, and `a.md`.
-fn pages() -> PathBuf {
-    let directory = directory("pages");
+fn pages() -> tempfile::TempDir {
+    let directory = directory();
     std::fs::write(
-        directory.join("index.md"),
+        directory.path().join("index.md"),
         "---\ntitle: Index\nwritten: 2026-11-08\n---\n\nSee [a](a.md), [code](src/lib.rs).\n",
     )
     .unwrap();
-    std::fs::write(directory.join("a.md"), "---\ntitle: Page A\n---\nbody\n").unwrap();
+    std::fs::write(
+        directory.path().join("a.md"),
+        "---\ntitle: Page A\n---\nbody\n",
+    )
+    .unwrap();
     directory
 }
 
@@ -302,13 +309,15 @@ fn pages() -> PathBuf {
 /// and the pages' directory.
 fn on_the_index() -> (Opened, PaneId, PathBuf) {
     let directory = pages();
-    let opened = open();
-    let answer = opened.new_markdown(&directory, "index.md");
+    let path = directory.path().to_path_buf();
+    let mut opened = open();
+    let answer = opened.new_markdown(&path, "index.md");
     std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
     opened.until("the index", || opened.text().contains("written 2026-11-08"));
     opened.until("the title", || opened.kept().0 == "index.md");
     let pane = opened.model(Workspace::cursor_pane_id).expect("the pane");
-    (opened, pane, directory)
+    opened._scratch.push(directory);
+    (opened, pane, path)
 }
 
 impl Opened {
@@ -331,7 +340,7 @@ impl Opened {
 #[test]
 fn an_extension_the_configuration_names_is_shown_in_a_pane_titled_for_its_file() {
     let directory = pages();
-    let package = package(&directory);
+    let package = package(directory.path());
     let opened = open_alone(Opening {
         config: horizon_config::RawConfig {
             extensions: vec![package.to_string_lossy().into_owned()],
@@ -339,7 +348,7 @@ fn an_extension_the_configuration_names_is_shown_in_a_pane_titled_for_its_file()
         },
         ..Opening::default()
     });
-    opened.markdown_pane(&directory.join("index.md"));
+    opened.markdown_pane(&directory.path().join("index.md"));
     opened.until("the file", || opened.text().contains("written 2026-11-08"));
     opened.until("the title", || opened.kept().0 == "index.md");
 }
@@ -425,7 +434,7 @@ fn a_file_gone_is_said_and_one_written_in_its_place_is_shown() {
 fn a_pane_is_made_on_a_file_found_by_typing_once_the_view_is_chosen() {
     let directory = pages();
     let opened = open();
-    std::env::set_current_dir(&directory).unwrap();
+    std::env::set_current_dir(directory.path()).unwrap();
     let root = opened.app.document().borrow().root_element().id;
     let button = horizon_ui::testing::find_one(&opened.app, root, "new-tab");
     let (x, y) = opened.middle(button);
@@ -450,7 +459,7 @@ fn the_command_line_makes_a_pane_on_a_file_and_carries_out_its_command() {
     let directory = pages();
     let opened = open();
     let tabs = opened.model(Workspace::tab_count);
-    let answer = opened.new_markdown(&directory, "index.md");
+    let answer = opened.new_markdown(directory.path(), "index.md");
     std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
     opened.until("the index", || opened.text().contains("written 2026-11-08"));
     assert_eq!(opened.model(Workspace::tab_count), tabs + 1);
@@ -478,7 +487,7 @@ fn a_file_a_pane_shows_already_is_that_panes() {
 fn a_view_chosen_that_a_pane_shows_already_is_that_panes() {
     let directory = pages();
     let opened = open();
-    std::env::set_current_dir(&directory).unwrap();
+    std::env::set_current_dir(directory.path()).unwrap();
     opened.choose_markdown("a.m", "Page A");
     let pane = opened.model(Workspace::cursor_pane_id).expect("the pane");
     let element = opened.shell.pane_element(pane);
@@ -504,7 +513,7 @@ fn a_view_chosen_that_a_pane_shows_already_is_that_panes() {
 fn a_view_chosen_on_another_state_is_a_new_pane() {
     let directory = pages();
     let opened = open();
-    std::env::set_current_dir(&directory).unwrap();
+    std::env::set_current_dir(directory.path()).unwrap();
     opened.choose_markdown("a.m", "Page A");
     let pane = opened.model(Workspace::cursor_pane_id).expect("the pane");
     let panes = opened.model(|model| model.all_pane_ids().len());
@@ -526,7 +535,7 @@ fn what_the_command_line_names_that_is_not_there_is_refused() {
         serde_json::json!({
             "plugin": "markdown",
             "arguments": arguments,
-            "directory": directory.to_string_lossy(),
+            "directory": directory.path().to_string_lossy(),
             "activate": true,
         })
     };
@@ -590,9 +599,9 @@ fn what_is_saved_of_a_pane_is_the_extensions_name_and_its_state() {
 
 #[test]
 fn a_package_the_configuration_names_is_read_on_reload_and_again_when_built() {
-    let directory = directory("reload");
-    std::fs::write(directory.join("first.md"), "# One\n").unwrap();
-    let package = package(&directory);
+    let directory = directory();
+    std::fs::write(directory.path().join("first.md"), "# One\n").unwrap();
+    let package = package(directory.path());
 
     // The shell starts with no extension; the configuration read again
     // names the package.
@@ -606,7 +615,7 @@ fn a_package_the_configuration_names_is_read_on_reload_and_again_when_built() {
         })),
         ..Opening::default()
     });
-    let new = || opened.new_markdown(&directory, "first.md");
+    let new = || opened.new_markdown(directory.path(), "first.md");
     std::assert_matches!(new(), EnvelopeBody::Error { .. });
     opened.shell.execute(CommandId::ReloadConfig);
     opened.until("the extension loaded", || {
@@ -628,7 +637,6 @@ fn a_package_the_configuration_names_is_read_on_reload_and_again_when_built() {
     std::fs::write(&package, retitled(&component())).unwrap();
     opened.until("the extension read again", || opened.in_chooser("Notebook"));
     opened.until("the pane made again", || opened.text().contains("One"));
-    let _ = std::fs::remove_dir_all(&directory);
 }
 
 #[test]
@@ -638,10 +646,10 @@ fn an_extension_with_nothing_happening_has_nothing_to_draw() {
     use horizon_ui::Live;
     use horizon_ui::blitz_dom::Document;
 
-    let directory = directory("still");
-    let file = directory.join("first.md");
+    let directory = directory();
+    let file = directory.path().join("first.md");
     std::fs::write(&file, "# One\n").unwrap();
-    let package = package(&directory);
+    let package = package(directory.path());
     let opened = open_alone(Opening {
         config: horizon_config::RawConfig {
             extensions: vec![package.to_string_lossy().into_owned()],
@@ -652,13 +660,13 @@ fn an_extension_with_nothing_happening_has_nothing_to_draw() {
     // One pane of the extension, and one in a preview pane from its
     // package.
     opened.markdown_pane(&file);
-    let Opened { app, shell } = opened;
+    let Opened { app, shell, .. } = opened;
     shell.control(&ControlRequest::Invoke(Invoke {
         command: "new".to_string(),
         args: serde_json::json!({
             "plugin": "preview",
             "arguments": [package.to_string_lossy(), "first.md"],
-            "directory": directory.to_string_lossy(),
+            "directory": directory.path().to_string_lossy(),
             "split": serde_json::Value::Null,
             "activate": false,
         }),
@@ -703,7 +711,6 @@ fn an_extension_with_nothing_happening_has_nothing_to_draw() {
         std::thread::sleep(Duration::from_millis(5));
     }
     still(&mut live, "never still again");
-    let _ = std::fs::remove_dir_all(&directory);
 }
 
 /// What the theme settings' pane has the shell write: the accents of the
@@ -821,8 +828,8 @@ fn the_theme_settings_asked_for_again_are_the_pane_there_is() {
 /// have been, and is made then.
 #[test]
 fn a_pane_of_an_extension_waits_for_the_extensions_to_be_read() {
-    let directory = directory("later");
-    let file = directory.join("first.md");
+    let directory = directory();
+    let file = directory.path().join("first.md");
     std::fs::write(&file, "# One\n").unwrap();
     // The reading waits until it is let go, however soon it would end.
     let (let_go, held) = std::sync::mpsc::channel::<()>();
@@ -846,7 +853,7 @@ fn a_pane_of_an_extension_waits_for_the_extensions_to_be_read() {
         "{}",
         opened.text()
     );
-    let early = opened.new_markdown(&directory, "first.md");
+    let early = opened.new_markdown(directory.path(), "first.md");
     let EnvelopeBody::Error(error) = &early else {
         panic!("{early:?}");
     };
@@ -860,7 +867,6 @@ fn a_pane_of_an_extension_waits_for_the_extensions_to_be_read() {
     opened.until("the extensions", || opened.shell.extensions_read());
     opened.until("the file", || opened.text().contains("One"));
     assert!(!opened.text().contains("Reading this view's plugin."));
-    let _ = std::fs::remove_dir_all(&directory);
 }
 
 /// The extensions an answer says are loaded.
@@ -884,13 +890,14 @@ fn listed(answer: &EnvelopeBody) -> Vec<(String, String, PathBuf)> {
 /// that is not the shell's own, titled apart from it: the shell and that
 /// build's file.
 fn with_a_markdown_of_another_build() -> (Opened, PathBuf) {
-    let tried = directory("use").join("tried.wasm");
+    let scratch = support::scratch();
+    let tried = scratch.path().join("tried.wasm");
     std::fs::write(&tried, retitled(&component())).unwrap();
     let named = fixture().to_string_lossy().into_owned();
     let extensions = own();
     assert_eq!(extensions.first(), Some(&component()));
     assert_eq!(extensions.len(), 10, "{extensions:?}");
-    let opened = open_with(Opening {
+    let mut opened = open_with(Opening {
         extensions,
         reload: Some(Box::new(move || {
             Ok(horizon_config::RawConfig {
@@ -900,6 +907,7 @@ fn with_a_markdown_of_another_build() -> (Opened, PathBuf) {
         })),
         ..Opening::default()
     });
+    opened._scratch.push(scratch);
     (opened, tried)
 }
 
@@ -1018,11 +1026,10 @@ fn the_shells_reset_command_lets_go_of_what_is_used_from_files() {
 /// (`docs/extension-boundary-design.md`, "An extension's own settings").
 #[test]
 fn an_extension_reads_and_writes_its_own_settings() {
-    let dir = std::env::temp_dir().join(format!("horizon-settings-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    let file = dir.join("config.toml");
+    let dir = support::scratch();
+    let file = dir.path().join("config.toml");
     let read = |text: &str| -> horizon_config::RawConfig { toml::from_str(text).unwrap() };
-    let opened = open_with(Opening {
+    let mut opened = open_with(Opening {
         extensions: vec![fixture()],
         config: read(
             "[extension.fixture]\ngreeting = \"hi\"\nkept = \"yes\"\n\
@@ -1031,6 +1038,7 @@ fn an_extension_reads_and_writes_its_own_settings() {
         settings_file: Some(file.clone()),
         ..Opening::default()
     });
+    opened._scratch.push(dir);
     opened.new_fixture("settings");
     opened.until("what it put and took away", || {
         opened
@@ -1048,7 +1056,6 @@ fn an_extension_reads_and_writes_its_own_settings() {
     opened.until("the configuration read again", || {
         opened.shown().contains(r#"settings {"again":true}"#)
     });
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The fixture's `over` view in a pane, which puts a view over the
@@ -1734,12 +1741,12 @@ fn a_hosted_session_started_in(directory: &Path) -> (Opened, SessionId) {
 /// listing says when it is complete.
 #[test]
 fn an_extension_lists_the_files_of_a_session_it_hosts() {
-    let root = directory("finder");
-    std::fs::write(root.join("README.md"), "").unwrap();
-    std::fs::create_dir_all(root.join("docs")).unwrap();
-    std::fs::write(root.join("docs/notes.txt"), "").unwrap();
-    std::fs::write(root.join("docs/roadmap.md"), "").unwrap();
-    let (opened, session) = a_hosted_session_started_in(&root);
+    let root = directory();
+    std::fs::write(root.path().join("README.md"), "").unwrap();
+    std::fs::create_dir_all(root.path().join("docs")).unwrap();
+    std::fs::write(root.path().join("docs/notes.txt"), "").unwrap();
+    std::fs::write(root.path().join("docs/roadmap.md"), "").unwrap();
+    let (opened, session) = a_hosted_session_started_in(root.path());
     let answer = opened.extension_command(
         "fixture-provider",
         "list-files",
@@ -1748,14 +1755,13 @@ fn an_extension_lists_the_files_of_a_session_it_hosts() {
     let EnvelopeBody::Answered { text } = answer else {
         panic!("{answer:?}");
     };
-    let root = root.canonicalize().unwrap();
+    let root = root.path().canonicalize().unwrap();
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines[0], root.to_string_lossy());
     assert_eq!(
         &lines[1..],
         ["README.md", "docs/notes.txt", "docs/roadmap.md", "complete"]
     );
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// A session the shell kept no directory for -- one it started before it
@@ -1780,13 +1786,17 @@ fn a_session_the_shell_kept_no_directory_for_is_refused() {
 /// links are followed.
 #[test]
 fn an_extension_reads_a_file_of_a_session_it_hosts() {
-    let root = directory("finder-read");
-    let outside = directory("finder-read-outside");
-    std::fs::write(root.join("small.txt"), "12345678").unwrap();
-    std::fs::write(root.join("large.txt"), "123456789").unwrap();
-    std::fs::write(outside.join("secret.txt"), "s").unwrap();
-    std::os::unix::fs::symlink(outside.join("secret.txt"), root.join("link.txt")).unwrap();
-    let (opened, session) = a_hosted_session_started_in(&root);
+    let root = directory();
+    let outside = directory();
+    std::fs::write(root.path().join("small.txt"), "12345678").unwrap();
+    std::fs::write(root.path().join("large.txt"), "123456789").unwrap();
+    std::fs::write(outside.path().join("secret.txt"), "s").unwrap();
+    std::os::unix::fs::symlink(
+        outside.path().join("secret.txt"),
+        root.path().join("link.txt"),
+    )
+    .unwrap();
+    let (opened, session) = a_hosted_session_started_in(root.path());
     let read = |path: &str| {
         opened.extension_command(
             "fixture-provider",
@@ -1805,7 +1815,7 @@ fn an_extension_reads_a_file_of_a_session_it_hosts() {
     assert!(refused("large.txt").contains("too large: 9"));
     let away = format!(
         "../{}/secret.txt",
-        outside.file_name().unwrap().to_string_lossy()
+        outside.path().file_name().unwrap().to_string_lossy()
     );
     for path in [away.as_str(), "link.txt"] {
         let why = refused(path);
@@ -1813,20 +1823,18 @@ fn an_extension_reads_a_file_of_a_session_it_hosts() {
     }
     assert!(refused("none.txt").contains("refused"));
     assert!(refused(".").contains("not a file"));
-    let _ = std::fs::remove_dir_all(&root);
-    let _ = std::fs::remove_dir_all(&outside);
 }
 
 /// A session the extension does not host is no listing either, wherever
 /// the shell says it was started.
 #[test]
 fn a_session_an_extension_does_not_host_is_refused() {
-    let root = directory("finder-scope");
+    let root = directory();
     let opened = the_fixture_and_its_provider();
     let session = SessionId::new();
     (opened.shell.set_model).update(|model| {
         model.register_detached_session(SessionKind::Hosted("fixture-provider"), session);
-        model.set_session_start_directory(session, root.clone());
+        model.set_session_start_directory(session, root.path().to_path_buf());
     });
     let answer = opened.extension_command(
         "fixture-provider",
@@ -1840,7 +1848,6 @@ fn a_session_an_extension_does_not_host_is_refused() {
         refused.message.contains("not one `fixture-provider` hosts"),
         "{refused:?}"
     );
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// An extension's own command that takes arguments, asked for by name
@@ -1895,7 +1902,7 @@ fn what_an_extensions_command_answers_or_refuses_is_the_answer() {
 /// environment it inherits: a test that calls this is the only one in its
 /// process.
 fn offline_agent() -> (
-    PathBuf,
+    tempfile::TempDir,
     Arc<horizon::agent_program::AgentProgram>,
     Arc<horizon::process::Starter>,
 ) {
@@ -1906,15 +1913,16 @@ fn offline_agent() -> (
         "no {}: run `scripts/agent.sh build` first",
         program.display()
     );
-    let dir = directory("agent");
+    let dir = support::scratch();
+    let path = dir.path();
     std::fs::write(
-        dir.join("config.toml"),
+        path.join("config.toml"),
         "default_model = { provider = \"offline\", model = \"offline-model\" }\n",
     )
     .unwrap();
-    std::fs::create_dir_all(dir.join("providers")).unwrap();
+    std::fs::create_dir_all(path.join("providers")).unwrap();
     std::fs::write(
-        dir.join("providers/offline.json"),
+        path.join("providers/offline.json"),
         serde_json::json!({
             "name": "offline", "engine": "openai", "display_name": "offline",
             "base_url": "http://127.0.0.1:9/v1", "models": [],
@@ -1922,15 +1930,15 @@ fn offline_agent() -> (
         .to_string(),
     )
     .unwrap();
-    std::fs::write(dir.join("providers.toml"), "keys = \"file\"\n").unwrap();
+    std::fs::write(path.join("providers.toml"), "keys = \"file\"\n").unwrap();
     unsafe {
-        std::env::set_var("RAD_AGENT_CONFIG", dir.join("config.toml"));
-        std::env::set_var("RAD_AGENT_SESSIONS_DIR", dir.join("sessions"));
-        std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+        std::env::set_var("RAD_AGENT_CONFIG", path.join("config.toml"));
+        std::env::set_var("RAD_AGENT_SESSIONS_DIR", path.join("sessions"));
+        std::env::set_var("XDG_DATA_HOME", path.join("data"));
     }
     let program = Arc::new(horizon::agent_program::AgentProgram::own(program));
     let starter = Arc::new(horizon::process::Starter {
-        log: Some(dir.join("agent.log")),
+        log: Some(path.join("agent.log")),
         ..horizon::process::Starter::default()
     });
     (dir, program, starter)
@@ -1942,7 +1950,8 @@ fn offline_agent() -> (
 /// with it from the command line, told `hello`: the shell, the agent's
 /// directory, the agent's name for the session and the workspace's.
 fn an_agent_session() -> (Opened, PathBuf, String, SessionId) {
-    let (dir, program, starter) = offline_agent();
+    let (scratch, program, starter) = offline_agent();
+    let dir = scratch.path().to_path_buf();
     let mut config = support::permitting("agent", &program);
     let entry = toml::to_string(&toml::Table::from_iter([(
         "command".to_string(),
@@ -1950,13 +1959,14 @@ fn an_agent_session() -> (Opened, PathBuf, String, SessionId) {
     )]))
     .unwrap();
     support::name_agent(&mut config, "offline-acp", &entry);
-    let opened = open_with(Opening {
+    let mut opened = open_with(Opening {
         extensions: vec![built("agent"), built("sessions")],
         config,
         agent_program: Some(program),
         starter: Some(starter),
         ..Opening::default()
     });
+    opened._scratch.push(scratch);
     let answer = opened.answered(
         "new",
         serde_json::json!({
@@ -2040,14 +2050,15 @@ fn an_agent_session_terminated_is_let_go_of() {
 /// and not asked for again.
 #[test]
 fn an_agent_session_the_agent_has_not_is_out_of_reach() {
-    let (_dir, program, starter) = offline_agent();
-    let opened = open_with(Opening {
+    let (dir, program, starter) = offline_agent();
+    let mut opened = open_with(Opening {
         extensions: vec![built("agent")],
         config: support::permitting("agent", &program),
         agent_program: Some(program),
         starter: Some(starter),
         ..Opening::default()
     });
+    opened._scratch.push(dir);
     let gone = SessionId::new();
     (opened.shell.set_model)
         .update(|model| model.register_detached_session(SessionKind::Hosted("agent"), gone));
@@ -2066,14 +2077,16 @@ fn an_agent_session_the_agent_has_not_is_out_of_reach() {
 /// instance started, and is sent to there.
 #[test]
 fn an_agent_session_goes_on_when_its_extension_is_used_from_a_file() {
-    let (dir, program, starter) = offline_agent();
-    let opened = open_with(Opening {
+    let (scratch, program, starter) = offline_agent();
+    let dir = scratch.path().to_path_buf();
+    let mut opened = open_with(Opening {
         extensions: vec![built("agent")],
         config: support::permitting("agent", &program),
         agent_program: Some(program),
         starter: Some(starter),
         ..Opening::default()
     });
+    opened._scratch.push(scratch);
     let answer = opened.answered(
         "new",
         serde_json::json!({
@@ -2120,7 +2133,6 @@ fn an_agent_session_goes_on_when_its_extension_is_used_from_a_file() {
     opened.until("the session's record", || {
         std::fs::read_to_string(&record).is_ok_and(|text| text.contains("and again"))
     });
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The agent extension as the agent's client (`plugins/agent`), over the
@@ -2130,13 +2142,14 @@ fn an_agent_session_goes_on_when_its_extension_is_used_from_a_file() {
 #[test]
 fn the_agent_extension_starts_a_session_another_extension_prompts() {
     let (dir, program, starter) = offline_agent();
-    let opened = open_with(Opening {
+    let mut opened = open_with(Opening {
         extensions: vec![fixture(), built("agent")],
         config: support::permitting("agent", &program),
         agent_program: Some(program),
         starter: Some(starter),
         ..Opening::default()
     });
+    opened._scratch.push(dir);
     opened.new_fixture("agent");
     opened.until("the agent's answer", || {
         let text = opened.text();
@@ -2159,7 +2172,6 @@ fn the_agent_extension_starts_a_session_another_extension_prompts() {
             .summary(session)
             .is_some_and(|summary| summary.title == "hello")
     });
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A shell with the fixture and the agent extension, whose default agent

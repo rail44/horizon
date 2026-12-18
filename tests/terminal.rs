@@ -1038,6 +1038,8 @@ fn the_wheel_in_the_history_has_the_page_drawn_again() {
 /// caught up, and the view ends with the screen the shell has.
 #[test]
 fn a_flood_of_output_ends_with_the_screen_the_shell_has() {
+    let scratch = support::scratch();
+    let marker = scratch.path().join("marker");
     let opened = open();
     let states_before = opened.session.states_taken();
     let started = Instant::now();
@@ -1047,8 +1049,6 @@ fn a_flood_of_output_ends_with_the_screen_the_shell_has() {
     // the terminal for its status and reads the answer, which the
     // terminal gives once it has read all that came before: only then is
     // the marker made.
-    let marker = std::env::temp_dir().join(format!("horizon-flood-{}", std::process::id()));
-    let _ = std::fs::remove_file(&marker);
     opened.run(&format!(
         "yes flooding | head -n 600000; stty -echo -icanon min 4 time 0; printf '\\033[5n'; \
          head -c 4 >/dev/null; stty echo icanon; : >'{}'; echo flood-over",
@@ -1063,7 +1063,6 @@ fn a_flood_of_output_ends_with_the_screen_the_shell_has() {
         );
         std::thread::sleep(Duration::from_millis(10));
     }
-    let _ = std::fs::remove_file(&marker);
     let text = loop {
         opened.app.resolve();
         let text = opened.terminal.text();

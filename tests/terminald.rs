@@ -26,7 +26,7 @@ use keyboard_types::{Key, Modifiers, NamedKey};
 
 /// A directory for the test's sockets and files, and the daemon in it.
 struct Daemon {
-    directory: PathBuf,
+    directory: tempfile::TempDir,
     socket: PathBuf,
     control_socket: PathBuf,
 }
@@ -45,12 +45,13 @@ impl Daemon {
         // else in it has started yet.
         unsafe { std::env::set_var("HORIZON_TERMINALD_BINARY", &daemon) };
         // A short path: a socket's is bounded.
-        let directory = std::env::temp_dir().join(format!("hzb-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).unwrap();
+        let directory = tempfile::tempdir().expect("a scratch directory");
+        let socket = directory.path().join("terminald.sock");
+        let control_socket = directory.path().join("control.sock");
         Self {
-            socket: directory.join("terminald.sock"),
-            control_socket: directory.join("control.sock"),
             directory,
+            socket,
+            control_socket,
         }
     }
 
@@ -72,7 +73,7 @@ impl Daemon {
             scrollback_lines: DEFAULT_SCROLLBACK_LINES,
             color_scheme: TerminalColorScheme::default(),
             control_socket: self.control_socket.clone(),
-            fallback_cwd: self.directory.clone(),
+            fallback_cwd: self.directory.path().to_path_buf(),
             spawn_source_session_id: None,
             initial_size: TerminalSize::new(80, 24),
         }
@@ -83,12 +84,6 @@ impl Daemon {
         assert!(terminald.begin_reload());
         wait_for_drain(&self.socket).expect("the daemon drained");
         terminald.stop_and_wait();
-    }
-}
-
-impl Drop for Daemon {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.directory);
     }
 }
 
@@ -178,7 +173,7 @@ fn panes(shell: &Shell) -> Vec<(PaneId, Option<SessionId>)> {
 #[test]
 fn the_workspace_comes_back_with_its_sessions_after_the_shell_is_closed() {
     let daemon = Daemon::prepare();
-    let state = daemon.directory.join("workspace.json");
+    let state = daemon.directory.path().join("workspace.json");
 
     // A first run: something printed, then a second pane.
     let terminald = daemon.runtime();
@@ -235,7 +230,7 @@ fn reloading_the_terminal_runtime_hands_its_terminals_over() {
     use horizon_workspace::commands::CommandId;
 
     let daemon = Daemon::prepare();
-    let state = daemon.directory.join("workspace.json");
+    let state = daemon.directory.path().join("workspace.json");
     let terminald = daemon.runtime();
     let (app, shell) = open(&daemon, &terminald, &state);
     let first = panes(&shell);
