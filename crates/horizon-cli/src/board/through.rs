@@ -1,12 +1,12 @@
 //! A project's board as this process reads and writes it: the store's
 //! file read here, each write handed to the board's one writer -- the
 //! board extension's instance in the running Horizon -- over the control
-//! socket (`docs/board-as-extension-design.md`).
+//! socket (`docs/board-as-extension-design.md`). A write waits until the
+//! running Horizon answers it, however long that takes.
 
 use std::io::BufReader;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use horizon_board::write::{Reply, Request};
 use horizon_board::{Store, StoreError};
@@ -14,9 +14,6 @@ use horizon_control::contract::{EnvelopeBody, Invoke};
 
 use crate::client::Connection;
 use crate::commands::wave;
-
-/// How long a write may take to be answered.
-const ANSWERED_WITHIN: Duration = Duration::from_secs(30);
 
 /// The board of the project `dir` is in, written through the running
 /// Horizon at its control socket `socket`.
@@ -30,7 +27,8 @@ pub fn store_for(dir: &Path, socket: &Path) -> Result<Store, StoreError> {
 }
 
 /// Hands `request` to the board extension's `write` at `socket`, for
-/// `project`: what it answers, or why it was not written.
+/// `project`: what it answers, or why it was not written. It waits until
+/// the running Horizon answers.
 fn write_through(socket: &PathBuf, project: &str, request: Request) -> Result<Reply, StoreError> {
     let unreached = |error: String| {
         StoreError::Io(std::io::Error::other(format!(
@@ -39,7 +37,6 @@ fn write_through(socket: &PathBuf, project: &str, request: Request) -> Result<Re
         )))
     };
     let stream = UnixStream::connect(socket).map_err(|error| unreached(error.to_string()))?;
-    stream.set_read_timeout(Some(ANSWERED_WITHIN))?;
     let mut connection = Connection::new(BufReader::new(stream.try_clone()?), stream);
     connection
         .handshake()

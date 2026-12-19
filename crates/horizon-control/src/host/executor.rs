@@ -23,8 +23,8 @@ pub trait ControlExecutor: Send + Sync {
 }
 
 /// Builds an `EnvelopeBody::Error` -- the shared shape every executor
-/// implementation's failure path (a bad command name, a timeout waiting for
-/// the UI thread, ...) converges on.
+/// implementation's failure path (a bad command name, a request dropped
+/// without an answer, ...) converges on.
 pub fn error_body(message: impl Into<String>) -> EnvelopeBody {
     EnvelopeBody::Error(ErrorMessage {
         message: message.into(),

@@ -1,22 +1,18 @@
 //! Flows started and listed for an agent session, through the running
 //! Horizon at its control socket: a flow is a session the flows extension
 //! hosts (`docs/task-workflow-design.md`), started as `horizon new flows`
-//! starts one, in the directory the agent session works in.
+//! starts one, in the directory the agent session works in. Each command
+//! waits until the running Horizon answers it, however long that takes.
 
 use std::io::BufReader;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use horizon_control::contract::{EnvelopeBody, Invoke};
 use serde_json::{Value, json};
 
 use crate::client::Connection;
 use crate::commands::wave;
-
-/// How long the running Horizon may take to answer: a flow is answered
-/// once its extension has read and checked it.
-const ANSWERED_WITHIN: Duration = Duration::from_secs(30);
 
 /// What an agent is offered: each tool's name, title, description, input
 /// schema, and whether it only reads.
@@ -178,7 +174,8 @@ fn run(socket: &Path, name: &str, arguments: &[&str]) -> Result<String, String> 
 }
 
 /// Asks the Horizon at `socket` to carry out `command` with `args`: its
-/// answer, or why there is none. A refusal is its message.
+/// answer, or why there is none. A refusal is its message. It waits until
+/// the running Horizon answers.
 fn invoke(socket: &Path, command: &str, args: Value) -> Result<EnvelopeBody, String> {
     let unreached = |error: String| {
         format!(
@@ -187,8 +184,6 @@ fn invoke(socket: &Path, command: &str, args: Value) -> Result<EnvelopeBody, Str
         )
     };
     let stream = UnixStream::connect(socket).map_err(|error| unreached(error.to_string()))?;
-    let set = stream.set_read_timeout(Some(ANSWERED_WITHIN));
-    set.map_err(|error| error.to_string())?;
     let read = stream.try_clone().map_err(|error| error.to_string())?;
     let mut connection = Connection::new(BufReader::new(read), stream);
     connection
