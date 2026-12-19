@@ -1258,7 +1258,9 @@ fn a_turn_thinks_until_it_answers() {
 fn a_turns_line_and_its_stop_stay_in_place_through_its_calls() {
     let opened = open(0);
     opened.send("tools 6");
-    opened.until("the first call", || opened.text().contains("Read file 1"));
+    opened.until("the turn's line", || {
+        !opened.all("live").is_empty() && !opened.all("receipt-line").is_empty()
+    });
     let mut tops = Vec::new();
     while !opened.text().contains("read 6 files") {
         let lines = opened.all("live");
