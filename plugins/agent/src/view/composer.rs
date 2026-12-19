@@ -11,7 +11,7 @@ use horizon_ui::{Callback, El, el, prevent_default};
 use horizon_components::{FLOATING, Field, PickerList, PickerRow, Prompt};
 use horizon_ui::keys::Key;
 
-use horizon_session_model::agent_display::Status;
+use horizon_session_model::agent_display::Ended;
 use horizon_session_model::agent_display::{chrome, mention};
 
 use super::turn::plan_block;
@@ -130,7 +130,7 @@ pub(super) fn composer(
             .child(el("div").class(styles::FIELD).child(Field {
                 input: state.field,
                 prompt: Some(Prompt {
-                    text: Accessor::from(move || placeholder(state.status.get()).to_string()),
+                    text: Accessor::from(move || placeholder(state.ended.get()).to_string()),
                     shown: Accessor::from(move || state.typed.get().is_empty()),
                 }),
                 value: Some(state.typed),
@@ -246,10 +246,10 @@ fn files_offered(state: Agent, listed: Accessor<Files>, chosen: Accessor<usize>)
         })
 }
 
-fn placeholder(status: Status) -> &'static str {
-    match status {
-        Status::Terminated => chrome::PLACEHOLDER_ENDED,
-        Status::Unreachable => chrome::PLACEHOLDER_UNREACHABLE,
-        _ => chrome::PLACEHOLDER,
+fn placeholder(ended: Option<Ended>) -> &'static str {
+    match ended {
+        Some(Ended::Terminated) => chrome::PLACEHOLDER_ENDED,
+        Some(Ended::Unreachable) => chrome::PLACEHOLDER_UNREACHABLE,
+        None => chrome::PLACEHOLDER,
     }
 }

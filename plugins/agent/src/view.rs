@@ -31,7 +31,7 @@ use keyboard_types::Key as Pressed;
 
 use horizon_session_model::agent_display::{Attachment, Message, chrome, local, mention, slash};
 use horizon_session_model::agent_display::{
-    ComposerMode, Notice, PlanView, SlashCommand, Status, Stoppable, Task, Tone, Transcript, Turn,
+    ComposerMode, Ended, Notice, PlanView, SlashCommand, Stoppable, Task, Tone, Transcript, Turn,
     Unit, UsageView,
 };
 
@@ -118,7 +118,7 @@ pub enum Asked {
 #[derive(Clone, Copy)]
 struct Agent {
     units: Accessor<Vec<Rc<Unit>>>,
-    status: Accessor<Status>,
+    ended: Accessor<Option<Ended>>,
     model: Accessor<String>,
     tasks: Accessor<Vec<Task>>,
     /// The plan the footer shows, and whether its entries are open.
@@ -205,9 +205,7 @@ impl Agent {
                 })
             })
             .into(),
-            status: memo(move |_| {
-                shown.with(|shown| shown.as_ref().map_or(Status::Idle, |shown| shown.status))
-            }),
+            ended: memo(move |_| shown.with(|shown| shown.as_ref().and_then(|shown| shown.ended))),
             model: memo(move |_| {
                 shown
                     .with(|shown| (shown.as_ref()).map(|shown| shown.model.clone()))
@@ -532,11 +530,11 @@ fn footer(state: Agent) -> El {
         // How the session ended, built again as that changes.
         .children(
             Accessor::from(move || {
-                (session_end(state.status.get()).into_iter())
+                (session_end(state.ended.get()).into_iter())
                     .map(|notice| notice.text.to_string())
                     .collect::<Vec<_>>()
             })
-            .map_keyed(move |_| match session_end(state.status.get_untracked()) {
+            .map_keyed(move |_| match session_end(state.ended.get_untracked()) {
                 Some(notice) => notice_line(&notice),
                 None => el("div"),
             }),
@@ -630,11 +628,10 @@ fn attachment(attached: &Attachment, remove: Option<Callback<()>>) -> El {
 }
 
 /// The notice a session that can no longer run ends its column with.
-fn session_end(status: Status) -> Option<Notice> {
-    let (tone, text) = match status {
-        Status::Terminated => (Tone::Muted, chrome::SESSION_ENDED),
-        Status::Unreachable => (Tone::Danger, chrome::RUNTIME_UNREACHABLE),
-        _ => return None,
+fn session_end(ended: Option<Ended>) -> Option<Notice> {
+    let (tone, text) = match ended? {
+        Ended::Terminated => (Tone::Muted, chrome::SESSION_ENDED),
+        Ended::Unreachable => (Tone::Danger, chrome::RUNTIME_UNREACHABLE),
     };
     Some(Notice {
         tone,

@@ -22,7 +22,7 @@ use super::turns::{
 use crate::agent_display::chrome;
 use crate::agent_display::{
     Approval, ApprovalKind, ApprovalOption, Call, CallBody, CallStatus, ComposerMode, DiffKind,
-    DiffLine, Live, Message, Notice, PlanMark, PlanView, PlanViewBody, Receipt, Status, Stoppable,
+    DiffLine, Ended, Live, Message, Notice, PlanMark, PlanView, PlanViewBody, Receipt, Stoppable,
     Task, Tone, Transcript, Turn, TurnPart, TurnState, Unit, UsageView,
 };
 use crate::agent_model::{
@@ -80,7 +80,6 @@ pub fn adapt(
 ) -> Adapted {
     let frame = &model.frame;
     let phase = frame.phase;
-    let tool_running = matches!(phase, Some(SessionPhase::Running)) && frame.tool_running();
     let pending = actionable_pending_approval_identities_in(&frame.items);
     let mut approvals = HashMap::new();
     for identity in &pending {
@@ -109,7 +108,7 @@ pub fn adapt(
     Adapted {
         transcript: Transcript {
             model: model_label(model),
-            status: status(phase, tool_running, unreachable),
+            ended: ended(phase, unreachable),
             units,
             tasks: task_lines(model, &pending, now_ms),
             composer,
@@ -230,16 +229,13 @@ fn approval_id(identity: &ToolCallIdentity) -> String {
     identity.occurrence_id.clone()
 }
 
-fn status(phase: Option<SessionPhase>, tool_running: bool, unreachable: bool) -> Status {
+fn ended(phase: Option<SessionPhase>, unreachable: bool) -> Option<Ended> {
     if unreachable {
-        return Status::Unreachable;
+        return Some(Ended::Unreachable);
     }
     match phase {
-        Some(SessionPhase::Running) if tool_running => Status::ToolRunning,
-        Some(SessionPhase::Running | SessionPhase::Unknown | SessionPhase::Busy) => Status::Running,
-        Some(SessionPhase::RequiresAction) => Status::WaitingForApproval,
-        Some(SessionPhase::Terminated) => Status::Terminated,
-        Some(SessionPhase::Idle) | None => Status::Idle,
+        Some(SessionPhase::Terminated) => Some(Ended::Terminated),
+        _ => None,
     }
 }
 
@@ -943,7 +939,7 @@ mod tests {
         assert_eq!(receipt.calls[0].title, "Read src/a.rs");
         assert_eq!(receipt.calls[0].status, CallStatus::Done);
         assert_eq!(turn.parts[1], TurnPart::Text("done".to_string()));
-        assert_eq!(transcript.status, Status::Idle);
+        assert_eq!(transcript.ended, None);
         assert_eq!(transcript.composer, ComposerMode::Idle);
         assert!(adapted.approvals.is_empty());
     }
@@ -1151,7 +1147,7 @@ mod tests {
         ];
         let adapted = adapt(&model(SessionPhase::RequiresAction, items), false, 0);
         let transcript = &adapted.transcript;
-        assert_eq!(transcript.status, Status::WaitingForApproval);
+        assert_eq!(transcript.ended, None);
         let turn = turns(transcript)[0];
         assert_eq!(turn.state, TurnState::Running);
         let receipt = receipts(turn)[0];
@@ -1336,7 +1332,7 @@ mod tests {
                 Some((Tone::Danger, "boom".to_string())),
             ]
         );
-        assert_eq!(adapted.transcript.status, Status::Terminated);
+        assert_eq!(adapted.transcript.ended, Some(Ended::Terminated));
     }
 
     #[test]
@@ -1519,7 +1515,7 @@ mod tests {
         });
         let adapted = adapt(&session, true, 64_000);
         assert_eq!(adapted.transcript.model, "gpt-x · high");
-        assert_eq!(adapted.transcript.status, Status::Unreachable);
+        assert_eq!(adapted.transcript.ended, Some(Ended::Unreachable));
         assert_eq!(
             adapted.transcript.tasks,
             vec![Task {

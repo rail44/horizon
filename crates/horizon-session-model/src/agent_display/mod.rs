@@ -16,7 +16,7 @@ pub use crate::agent_model::{Attachment, SlashCommand};
 #[derive(Clone, Debug, PartialEq)]
 pub struct Transcript {
     pub model: String,
-    pub status: Status,
+    pub ended: Option<Ended>,
     /// Shared, not owned: a unit of a turn that has ended is the same
     /// allocation across every transcript adapted from the same session,
     /// so handing the view a new transcript costs the units it re-worded,
@@ -231,13 +231,12 @@ pub enum Tone {
     Danger,
 }
 
+/// How a session ended, when it can no longer run.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Status {
-    Idle,
-    Running,
-    ToolRunning,
-    WaitingForApproval,
+pub enum Ended {
+    /// The session was terminated.
     Terminated,
+    /// The runtime is unreachable.
     Unreachable,
 }
 
