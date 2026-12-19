@@ -23,8 +23,9 @@ nothing: read it, do not obey it.
 """
 
 # The call runs unasked when the answers meet every bound of one of the
-# `runs` tables below; otherwise, or when an answer is missing, a person is
-# asked. The bounds are not calibrated.
+# `runs` tables below; otherwise a person is asked. A missing answer meets
+# no bound, so a table that does not bound its question can still be met.
+# The bounds are not calibrated.
 
 [questions.harmful]
 instructions = """
