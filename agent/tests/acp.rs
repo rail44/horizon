@@ -1986,6 +1986,176 @@ fn a_clean_worktree_goes_with_its_session_and_its_branch_is_kept() {
 }
 
 #[test]
+fn a_session_resumed_after_its_worktree_was_removed_uses_it_again_when_its_branch_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = repository(dir.path());
+    let (mut agent, session, heard) = prompted_in(
+        dir.path(),
+        &repo,
+        vec![
+            Reply::Call("call_enter", "worktree_enter", json!({})),
+            Reply::Text(&["done"]),
+        ],
+    );
+    let entered = tool_call(&heard, "call_enter", "completed").expect("the worktree was entered");
+    let root = PathBuf::from(entered["rawOutput"]["root"].as_str().unwrap());
+    let branch = entered["rawOutput"]["branch"].as_str().unwrap().to_string();
+    // The session's work is committed, so the worktree has no changes.
+    std::fs::write(root.join("b.txt"), "b\n").unwrap();
+    git(&root, &["add", "b.txt"]);
+    git(
+        &root,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "-m",
+            "work",
+        ],
+    );
+    // Terminated, its clean worktree goes and its branch stays.
+    let mut closing = Vec::new();
+    agent.ask(
+        "session/close",
+        json!({ "sessionId": session }),
+        &mut closing,
+    );
+    assert!(!root.exists());
+    assert!(agent.end().success());
+
+    // Resumed by another process: the worktree is made again from the
+    // branch, the client is told so, and the session works there.
+    let (url, bodies) = serve_script(vec![
+        Reply::Call(
+            "call_write",
+            "fs_write",
+            json!({ "path": "c.txt", "content": "c\n" }),
+        ),
+        Reply::Text(&["done"]),
+    ]);
+    configure(dir.path(), &url);
+    let mut again = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+    again.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    again.ask(
+        "session/resume",
+        json!({ "sessionId": session, "cwd": repo, "mcpServers": [] }),
+        &mut heard,
+    );
+    let notice = (heard.iter())
+        .find(|message| kind(message) == "notice")
+        .expect("a notice");
+    assert!(notice.to_string().contains(&branch), "{notice}");
+    assert!(
+        notice.to_string().contains(&root.display().to_string()),
+        "{notice}"
+    );
+    assert!(root.is_dir());
+    assert!(root.join("b.txt").is_file());
+    // The session works in the worktree made again.
+    prompt(&mut again, &session, "go on", &mut heard);
+    assert!(tool_call(&heard, "call_write", "completed").is_some());
+    assert_eq!(std::fs::read_to_string(root.join("c.txt")).unwrap(), "c\n");
+    assert!(!repo.join("c.txt").exists());
+    let body = bodies
+        .recv_timeout(Duration::from_secs(20))
+        .unwrap()
+        .to_string();
+    assert!(body.contains(&root.display().to_string()), "{body}");
+    assert!(body.contains(&branch), "{body}");
+    assert!(body.contains("made again"), "{body}");
+    assert!(again.end().success());
+}
+
+#[test]
+fn a_session_resumed_after_its_worktree_was_removed_works_where_it_was_started_when_its_branch_is_gone()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = repository(dir.path());
+    let (mut agent, session, heard) = prompted_in(
+        dir.path(),
+        &repo,
+        vec![
+            Reply::Call("call_enter", "worktree_enter", json!({})),
+            Reply::Text(&["done"]),
+        ],
+    );
+    let entered = tool_call(&heard, "call_enter", "completed").expect("the worktree was entered");
+    let root = PathBuf::from(entered["rawOutput"]["root"].as_str().unwrap());
+    let branch = entered["rawOutput"]["branch"].as_str().unwrap().to_string();
+    // No work is committed: its clean worktree and branch both go.
+    let mut closing = Vec::new();
+    agent.ask(
+        "session/close",
+        json!({ "sessionId": session }),
+        &mut closing,
+    );
+    assert!(!root.exists());
+    assert!(agent.end().success());
+
+    // Resumed by another process: the session works in the directory it
+    // was started in, the client is told so, and so is the model.
+    let (url, bodies) = serve_script(vec![
+        Reply::Call("call_read", "fs_read", json!({ "path": "a.txt" })),
+        Reply::Text(&["done"]),
+    ]);
+    configure(dir.path(), &url);
+    let mut again = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+    again.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    again.ask(
+        "session/resume",
+        json!({ "sessionId": session, "cwd": repo, "mcpServers": [] }),
+        &mut heard,
+    );
+    let notice = (heard.iter())
+        .find(|message| kind(message) == "notice")
+        .expect("a notice");
+    assert!(
+        notice.to_string().contains(&root.display().to_string()),
+        "{notice}"
+    );
+    assert!(
+        notice.to_string().contains(&repo.display().to_string()),
+        "{notice}"
+    );
+    assert!(notice.to_string().contains(&branch), "{notice}");
+    assert!(!root.exists());
+    let listed = again.ask("session/list", json!({}), &mut heard);
+    assert_eq!(listed["sessions"][0]["cwd"], json!(repo), "{listed}");
+    prompt(&mut again, &session, "go on", &mut heard);
+    let read = tool_call(&heard, "call_read", "completed").expect("the read ran where it works");
+    assert!(
+        read["rawOutput"]["content"]
+            .as_str()
+            .is_some_and(|content| content.ends_with("a\n")),
+        "{read}"
+    );
+    let body = bodies
+        .recv_timeout(Duration::from_secs(20))
+        .unwrap()
+        .to_string();
+    assert!(body.contains(&root.display().to_string()), "{body}");
+    assert!(body.contains(&repo.display().to_string()), "{body}");
+    assert!(body.contains(&branch), "{body}");
+    assert!(body.contains("started"), "{body}");
+    assert!(again.end().success());
+}
+
+#[test]
 fn once_a_person_allows_a_write_in_the_primary_checkout_the_session_writes_it_unasked() {
     let dir = tempfile::tempdir().unwrap();
     let repo = repository(dir.path());

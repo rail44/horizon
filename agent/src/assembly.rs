@@ -56,10 +56,11 @@ impl Turn<'_> {
 /// before the exit on an error, as it recovers from a request too long for
 /// the window. The approval before the tools, so no call it would ask about
 /// runs unasked; the unclaimed calls answered before the model is asked
-/// again; the instructions of the directories the calls reached, and the
-/// reports of jobs and children that ended, once the calls are answered;
-/// the continuation check before the model is asked, on a reply that
-/// ended the turn.
+/// again; the instructions of the directories the calls reached, the
+/// reports of jobs and children that ended, and the note of a worktree
+/// that was gone when the session was resumed, once the calls are
+/// answered; the continuation check before the model is asked, on a reply
+/// that ended the turn.
 pub(crate) fn steps<'a>(turn: &Turn<'a>) -> Vec<TurnStep<'a>> {
     let run = turn.run;
     let (prompting, root) = (
@@ -95,6 +96,7 @@ pub(crate) fn steps<'a>(turn: &Turn<'a>) -> Vec<TurnStep<'a>> {
             turn.window,
         )))),
         Some(Step::Operation(Arc::new(JobReports))),
+        Some(Step::Operation(Arc::new(worktree::Note))),
         continuation::step(turn),
         Some(turn::inference(turn)),
     ];
@@ -161,7 +163,7 @@ pub(crate) fn session_parts(
         Arc::new(fs::Versions::new(store.place(), record.clone())),
         Arc::new(JobsPart(store.data.get_or_default::<Jobs>())),
         Arc::new(Titling::new(record.clone(), maker)),
-        Arc::new(WorktreePart::new(record)),
+        Arc::new(WorktreePart::new(record, store.resumed_worktree())),
     ]
 }
 
@@ -212,12 +214,6 @@ pub(crate) fn data(record: &Record, started_in: &Path) -> Data {
         jobs.lost(started);
     }
     data
-}
-
-/// Where the session of `folded` works when not where it was started: the
-/// worktree it entered last.
-pub(crate) fn root(folded: &Folded) -> Option<PathBuf> {
-    worktree::entered(&folded.conversation).map(|entered| entered.root)
 }
 
 #[cfg(test)]

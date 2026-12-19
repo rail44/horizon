@@ -11,10 +11,12 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, PoisonError};
 
 use ignore::gitignore::GitignoreBuilder;
+use oi_kit_agent::operation::{Emitter, Operation, OperationResult, applied, not_applicable};
 use oi_kit_provider_types::conversation::Conversation;
-use oi_kit_provider_types::conversation::message::MessageContent;
+use oi_kit_provider_types::conversation::message::{Message, MessageContent};
 use serde::{Deserialize, Serialize};
 
 use async_trait::async_trait;
@@ -25,9 +27,10 @@ use tokio_util::sync::CancellationToken;
 use super::bash::GIT_ROUTING;
 use super::input::{self, NoArguments};
 use super::output::{self as response, Response};
-use super::{Group, Reach, Working, decoded, not_a_tool, schema};
+use super::{Group, HasPlace, Reach, Working, decoded, not_a_tool, schema};
 use crate::parts::{Part, Severity, Shown, ShowsCalls};
 use crate::record::{Record, fold};
+use crate::reports::calls_unanswered;
 
 /// The name of the tool.
 pub(crate) const TOOL: &str = "worktree_enter";
@@ -35,6 +38,12 @@ pub(crate) const TOOL: &str = "worktree_enter";
 const WORKTREES: &str = ".horizon/worktrees";
 /// The prefix of a worktree's branch.
 const BRANCH_PREFIX: &str = "horizon/";
+/// The name under which the worktree note is kept in the conversation.
+const NAME: &str = "worktree";
+/// The note key a resumed worktree's message carries.
+const NOTE: &str = "resumed";
+/// The tag the note the model is given is wrapped in.
+const TAG: &str = "worktree";
 
 /// What kind of checkout a directory is in.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -205,6 +214,154 @@ pub(crate) fn entered(conversation: &Conversation) -> Option<Entered> {
             serde_json::from_value(result.structured_content.clone()?).ok()
         })
         .next_back()
+}
+
+/// What became of the worktree a session entered, when the session is
+/// resumed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Resumed {
+    /// The worktree directory is there: the session works in `root`, as
+    /// before.
+    Present { root: PathBuf },
+    /// The worktree was made again at its path from its branch, which
+    /// holds the session's commits: the session works in `root`.
+    Recreated { root: PathBuf },
+    /// The worktree is gone and was not made again: the session works in
+    /// `root`, where it was started, because `why`.
+    Elsewhere { root: PathBuf, why: String },
+}
+
+impl Resumed {
+    /// Where the session works for this outcome.
+    pub(crate) fn root(&self) -> &Path {
+        match self {
+            Self::Present { root } | Self::Recreated { root } | Self::Elsewhere { root, .. } => {
+                root
+            }
+        }
+    }
+}
+
+/// Where a session that entered `entered` works when it is resumed: in its
+/// worktree when that is still there; in the worktree made again at the
+/// same path from its branch when only the branch is left; and in
+/// `started_in`, where the session was started, when the worktree is gone
+/// and cannot be made again, saying why.
+pub(crate) fn resume(entered: &Entered, started_in: &Path) -> Resumed {
+    if entered.worktree.is_dir() {
+        return Resumed::Present {
+            root: entered.root.clone(),
+        };
+    }
+    let elsewhere = |why: String| Resumed::Elsewhere {
+        root: started_in.to_path_buf(),
+        why,
+    };
+    let Some(toplevel) =
+        (entered.worktree.ancestors()).find(|ancestor| ancestor.join(".git").is_dir())
+    else {
+        return elsewhere("the repository of the worktree is gone".to_string());
+    };
+    let branch_ref = format!("refs/heads/{}", entered.branch);
+    match git_status(toplevel, &["show-ref", "--verify", "--quiet", &branch_ref]) {
+        Ok(true) => {}
+        Ok(false) => return elsewhere(format!("the branch `{}` is gone", entered.branch)),
+        Err(why) => return elsewhere(why),
+    }
+    let _ = exclude(toplevel);
+    let path = entered.worktree.to_string_lossy();
+    if let Err(why) = git(toplevel, &["worktree", "add", &path, &entered.branch]) {
+        return elsewhere(format!("the worktree could not be made again: {why}"));
+    }
+    // A session below the top level goes on in the same directory of the
+    // worktree, when it has one.
+    let within = (entered.root.strip_prefix(&entered.worktree).ok())
+        .filter(|within| !within.as_os_str().is_empty())
+        .map(|within| entered.worktree.join(within))
+        .filter(|below| below.is_dir());
+    Resumed::Recreated {
+        root: within.unwrap_or_else(|| entered.worktree.clone()),
+    }
+}
+
+/// The note the model is given at its next turn, saying what became of the
+/// worktree it entered and where it works now; `None` when the worktree is
+/// still there.
+pub(crate) fn note(entered: &Entered, resumed: &Resumed) -> Option<String> {
+    match resumed {
+        Resumed::Present { .. } => None,
+        Resumed::Recreated { root } => Some(format!(
+            "<{TAG}>\n\
+             Horizon wrote this, not the person. The worktree you entered at `{}` was gone when \
+             this session was resumed; it has been made again there from its branch `{}`, which \
+             holds the session's commits. You now work in `{}`.\n\
+             </{TAG}>",
+            entered.worktree.display(),
+            entered.branch,
+            root.display()
+        )),
+        Resumed::Elsewhere { root, why } => Some(format!(
+            "<{TAG}>\n\
+             Horizon wrote this, not the person. The worktree you entered at `{}` was gone when \
+             this session was resumed and was not made again: {why}. You now work in `{}`, where \
+             this session was started. The old directory does not exist; do not use paths under \
+             it.\n\
+             </{TAG}>",
+            entered.worktree.display(),
+            root.display()
+        )),
+    }
+}
+
+/// The note the model is to be given at its next turn, for a worktree that
+/// was gone when the session was resumed; taken once.
+#[derive(Default)]
+pub(crate) struct Pending(Mutex<Option<String>>);
+
+impl Pending {
+    pub(crate) fn new(note: String) -> Self {
+        Self(Mutex::new(Some(note)))
+    }
+
+    fn take(&self) -> Option<String> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+}
+
+/// The step that puts the note of a worktree that was gone when the
+/// session was resumed in front of the model, once no call waits for an
+/// answer.
+pub(crate) struct Note;
+
+#[async_trait]
+impl<S, E> Operation<S, E> for Note
+where
+    S: HasPlace + Send + Sync + 'static,
+    E: From<Message> + Send + 'static,
+{
+    fn name(&self) -> &'static str {
+        NAME
+    }
+
+    async fn run(
+        &self,
+        session: &S,
+        conversation: &Conversation,
+        _emit: &Emitter,
+    ) -> anyhow::Result<OperationResult<E>> {
+        if calls_unanswered(conversation) {
+            return not_applicable();
+        }
+        let Some(pending) = session.data().get::<Pending>() else {
+            return not_applicable();
+        };
+        let Some(text) = pending.take() else {
+            return not_applicable();
+        };
+        let mut message = Message::user().with_text(text).with_visibility(false, true);
+        (message.metadata).set_operation_note(NAME, NOTE, Value::Bool(true));
+        applied([E::from(message.with_generated_id_if_missing())])
+    }
 }
 
 /// Makes a worktree for a session working in `root`, and copies into it
@@ -422,11 +579,17 @@ fn git_status(dir: &Path, args: &[&str]) -> Result<bool, String> {
 /// its own.
 pub(crate) struct WorktreePart {
     record: Record,
+    /// What became of the worktree when the session was held, to tell the
+    /// client once.
+    outcome: Mutex<Option<Resumed>>,
 }
 
 impl WorktreePart {
-    pub(crate) fn new(record: Record) -> Self {
-        Self { record }
+    pub(crate) fn new(record: Record, outcome: Option<Resumed>) -> Self {
+        Self {
+            record,
+            outcome: Mutex::new(outcome),
+        }
     }
 
     fn entered(&self) -> Option<Entered> {
@@ -436,7 +599,37 @@ impl WorktreePart {
 
 impl Part for WorktreePart {
     fn resumed(&self) -> Vec<Shown> {
-        (self.entered().map(|_| Shown::Moved).into_iter()).collect()
+        let Some(entered) = self.entered() else {
+            return Vec::new();
+        };
+        let mut shown = vec![Shown::Moved];
+        let outcome = self
+            .outcome
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        match outcome {
+            Some(Resumed::Recreated { root }) => shown.push(Shown::Notice {
+                severity: Severity::Info,
+                title: "The session's worktree is made again".to_string(),
+                description: format!(
+                    "the branch `{}` holds the session's commits; the session works in `{}` again",
+                    entered.branch,
+                    root.display()
+                ),
+            }),
+            Some(Resumed::Elsewhere { root, why }) => shown.push(Shown::Notice {
+                severity: Severity::Info,
+                title: "The session's worktree is gone".to_string(),
+                description: format!(
+                    "the worktree `{}` is gone; the session works in `{}`, where it was started: {why}",
+                    entered.worktree.display(),
+                    root.display()
+                ),
+            }),
+            Some(Resumed::Present { .. }) | None => {}
+        }
+        shown
     }
 
     fn closed(&self) -> Vec<Shown> {
@@ -719,5 +912,108 @@ mod tests {
             run(&repo, &["log", "-1", "--format=%s", &committed.branch]),
             "work"
         );
+    }
+
+    #[test]
+    fn a_resumed_worktree_that_is_there_is_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repository(dir.path());
+        let entered = enter(&repo).unwrap();
+        let resumed = resume(&entered, &repo);
+        assert_eq!(
+            resumed,
+            Resumed::Present {
+                root: entered.root.clone()
+            }
+        );
+        assert_eq!(note(&entered, &resumed), None);
+    }
+
+    #[test]
+    fn a_resumed_worktree_with_its_branch_kept_is_made_again_from_the_branch() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repository(dir.path());
+        let entered = enter(&repo).unwrap();
+        std::fs::write(entered.worktree.join("new.txt"), "x").unwrap();
+        run(&entered.worktree, &["add", "new.txt"]);
+        run(&entered.worktree, &["commit", "-q", "-m", "work"]);
+        let commit = run(&entered.worktree, &["rev-parse", "HEAD"]);
+        assert_eq!(remove_if_clean(&entered).unwrap(), Cleanup::WorktreeOnly);
+        assert!(!entered.worktree.exists());
+
+        let resumed = resume(&entered, &repo);
+        assert_eq!(
+            resumed,
+            Resumed::Recreated {
+                root: entered.worktree.clone()
+            }
+        );
+        assert!(entered.worktree.is_dir());
+        assert_eq!(checkout(&entered.worktree), Checkout::Linked);
+        assert_eq!(run(&entered.worktree, &["rev-parse", "HEAD"]), commit);
+        assert!(entered.worktree.join("new.txt").is_file());
+        let note = note(&entered, &resumed).expect("a note");
+        assert!(note.contains(&entered.branch), "{note}");
+        assert!(
+            note.contains(&entered.worktree.display().to_string()),
+            "{note}"
+        );
+        assert!(note.contains("made again"), "{note}");
+    }
+
+    #[test]
+    fn a_resumed_worktree_whose_branch_is_gone_leaves_the_session_where_it_was_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repository(dir.path());
+        let entered = enter(&repo).unwrap();
+        assert_eq!(
+            remove_if_clean(&entered).unwrap(),
+            Cleanup::WorktreeAndBranch
+        );
+        let resumed = resume(&entered, &repo);
+        let Resumed::Elsewhere { root, why } = &resumed else {
+            panic!("the session did not fall back: {resumed:?}");
+        };
+        assert_eq!(root, &repo);
+        assert!(why.contains(&entered.branch), "{why}");
+        assert!(!entered.worktree.exists());
+        let note = note(&entered, &resumed).expect("a note");
+        assert!(note.contains(&repo.display().to_string()), "{note}");
+        assert!(note.contains(&entered.branch), "{note}");
+        assert!(note.contains("started"), "{note}");
+    }
+
+    #[test]
+    fn a_worktree_that_cannot_be_made_again_leaves_the_session_where_it_was_started() {
+        // The path is taken.
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repository(dir.path());
+        let entered = enter(&repo).unwrap();
+        std::fs::write(entered.worktree.join("new.txt"), "x").unwrap();
+        run(&entered.worktree, &["add", "new.txt"]);
+        run(&entered.worktree, &["commit", "-q", "-m", "work"]);
+        assert_eq!(remove_if_clean(&entered).unwrap(), Cleanup::WorktreeOnly);
+        std::fs::write(&entered.worktree, "taken").unwrap();
+        let resumed = resume(&entered, &repo);
+        let Resumed::Elsewhere { root, why } = &resumed else {
+            panic!("the session did not fall back: {resumed:?}");
+        };
+        assert_eq!(root, &repo);
+        assert!(why.contains("could not be made again"), "{why}");
+        assert!(
+            note(&entered, &resumed).is_some_and(|note| note.contains("could not be made again"))
+        );
+
+        // The repository is gone.
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repository(dir.path());
+        let entered = enter(&repo).unwrap();
+        std::fs::remove_dir_all(&repo).unwrap();
+        let resumed = resume(&entered, &repo);
+        let Resumed::Elsewhere { root, why } = &resumed else {
+            panic!("the session did not fall back: {resumed:?}");
+        };
+        assert_eq!(root, &repo);
+        assert!(why.contains("repository"), "{why}");
     }
 }

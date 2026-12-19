@@ -29,6 +29,7 @@ use crate::provider::Model;
 use crate::record::{Entry, Folded, MessageEdit, Record, Section, State, apply_sections, fold};
 use crate::tools::HasPlace;
 use crate::tools::place::{Place, Places};
+use crate::tools::worktree;
 use oi_kit_agent::tool::ToolProvider;
 
 /// What a pass of the machine does, as the record keeps it.
@@ -119,14 +120,6 @@ impl MachineSession for Loaded {
     }
 }
 
-/// Where the session of `folded`, started in `started_in`, works: the
-/// worktree its record says it entered last, else where it was started.
-fn working_root(folded: Option<&Folded>, started_in: &Path) -> PathBuf {
-    folded
-        .and_then(assembly::root)
-        .unwrap_or_else(|| started_in.to_path_buf())
-}
-
 /// The record a turn loads its session from and writes its effects to.
 pub(crate) struct Store {
     pub(crate) id: String,
@@ -139,6 +132,10 @@ pub(crate) struct Store {
     /// Where the session works: where it was started, or the worktree its
     /// record says it entered last.
     place: Mutex<Arc<Place>>,
+    /// The worktree the record named when the session was held, and what
+    /// became of it: where the session works for it, and what the client
+    /// is told. `None` when it entered none.
+    worktree: Mutex<Option<(PathBuf, worktree::Resumed)>>,
     /// What the session's parts keep, across its places.
     pub(crate) data: Arc<Data>,
     /// The tools the session's client handed it, when it did.
@@ -157,7 +154,20 @@ impl Store {
         client_tools: Option<Arc<ClientTools>>,
     ) -> Self {
         let folded = record.lines().ok().map(|lines| fold(&lines));
-        let root = working_root(folded.as_ref(), started_in);
+        let entered = folded
+            .as_ref()
+            .and_then(|folded| worktree::entered(&folded.conversation));
+        let worktree = entered.map(|entered| {
+            let resumed = worktree::resume(&entered, started_in);
+            if let Some(note) = worktree::note(&entered, &resumed) {
+                data.insert(worktree::Pending::new(note));
+            }
+            (entered.worktree, resumed)
+        });
+        let root = match &worktree {
+            Some((_, resumed)) => resumed.root().to_path_buf(),
+            None => started_in.to_path_buf(),
+        };
         let place = Arc::new(places.place(id, &root, started_in));
         Self {
             id: id.to_string(),
@@ -165,9 +175,18 @@ impl Store {
             started_in: started_in.to_path_buf(),
             places: Mutex::new(places),
             place: Mutex::new(place),
+            worktree: Mutex::new(worktree),
             data: Arc::new(data),
             client_tools,
         }
+    }
+
+    /// What became of the worktree the session entered, when it was held;
+    /// `None` when it entered none.
+    pub(crate) fn resumed_worktree(&self) -> Option<worktree::Resumed> {
+        (self.worktree.lock().unwrap_or_else(PoisonError::into_inner))
+            .as_ref()
+            .map(|(_, resumed)| resumed.clone())
     }
 
     /// Gives the session's place the grants and the sandbox runtime of
@@ -193,7 +212,7 @@ impl Store {
 
     pub(crate) fn load(&self) -> Result<Loaded> {
         let folded = fold(&self.record.lines()?);
-        let root = working_root(Some(&folded), &self.started_in);
+        let root = self.working_root(Some(&folded));
         let place = {
             let mut place = self.place.lock().unwrap_or_else(PoisonError::into_inner);
             let canonical = root.canonicalize().unwrap_or_else(|_| root.clone());
@@ -210,6 +229,25 @@ impl Store {
             data: self.data.clone(),
             client_tools: self.client_tools.clone(),
         })
+    }
+
+    /// Where the session of `folded` works: the worktree its record says it
+    /// entered last, as it was resolved when the session was held when that
+    /// is the worktree, else where it was started.
+    fn working_root(&self, folded: Option<&Folded>) -> PathBuf {
+        let Some(folded) = folded else {
+            return self.started_in.clone();
+        };
+        let Some(entered) = worktree::entered(&folded.conversation) else {
+            return self.started_in.clone();
+        };
+        let resolved = self.worktree.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((worktree, resumed)) = resolved.as_ref()
+            && *worktree == entered.worktree
+        {
+            return resumed.root().to_path_buf();
+        }
+        entered.root
     }
 }
 
