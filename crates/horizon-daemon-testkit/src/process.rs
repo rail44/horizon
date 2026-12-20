@@ -3,7 +3,6 @@
 
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus};
-use std::time::Duration;
 
 use crate::binary::spawn_with_link_retry;
 
@@ -61,11 +60,7 @@ impl Drop for DaemonProcess {
 
 /// Polls `child` until it exits, or panics after a generous budget.
 pub async fn wait_for_exit(child: &mut Child) -> ExitStatus {
-    for _ in 0..200 {
-        if let Ok(Some(status)) = child.try_wait() {
-            return status;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    panic!("the daemon did not exit in time");
+    crate::poll(async || child.try_wait().ok().flatten())
+        .await
+        .expect("the daemon did not exit in time")
 }

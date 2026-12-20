@@ -2437,7 +2437,6 @@ dependencies = [
  "agent-client-protocol",
  "horizon-wire",
  "remoc",
- "serde_json",
  "tokio",
  "tokio-util",
  "uuid",

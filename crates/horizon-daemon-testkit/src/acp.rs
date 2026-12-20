@@ -1,37 +1,18 @@
-//! An ACP v2 client for a `rad-agent` child's stdio: everything the
-//! agent sends arrives, in order, on one inbox.
-
-use std::time::Duration;
+//! An ACP v2 client for a `rad-agent` child's stdio.
 
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v2::ConnectionTo as V2ConnectionTo;
-use agent_client_protocol::v2::Responder;
 use agent_client_protocol::v2::schema as v2;
 use agent_client_protocol::{Agent, ByteStreams, Client, Error, JsonRpcRequest};
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
-
-/// One message from the daemon.
-#[derive(Debug)]
-pub enum Inbound {
-    Update(v2::UpdateSessionNotification),
-    Permission(
-        v2::RequestPermissionRequest,
-        Responder<v2::RequestPermissionResponse>,
-    ),
-    /// The answer to a request sent with [`AcpClient::send_ordered`], at its
-    /// place among the notifications.
-    Replied(Result<serde_json::Value, Error>),
-}
 
 /// A live connection. Dropping it closes the socket, so a daemon's
 /// one-at-a-time accept loop can serve the next connection.
 pub struct AcpClient {
     pub cx: V2ConnectionTo<Agent>,
-    pub inbox: mpsc::UnboundedReceiver<Inbound>,
-    inbox_tx: mpsc::UnboundedSender<Inbound>,
     task: JoinHandle<()>,
 }
 
@@ -56,39 +37,9 @@ where
     R: AsyncRead + Send + 'static,
     W: AsyncWrite + Send + 'static,
 {
-    let (inbox_tx, inbox) = mpsc::unbounded_channel();
     let (cx_tx, cx_rx) = oneshot::channel();
 
-    macro_rules! notification {
-        ($builder:expr_2021, $ty:ty, $variant:ident) => {{
-            let tx = inbox_tx.clone();
-            $builder.on_receive_notification(
-                async move |notification: $ty, _cx: V2ConnectionTo<Agent>| {
-                    let _ = tx.send(Inbound::$variant(notification));
-                    Ok(())
-                },
-                agent_client_protocol::on_receive_notification!(),
-            )
-        }};
-    }
-    macro_rules! request {
-        ($builder:expr_2021, $ty:ty, $variant:ident) => {{
-            let tx = inbox_tx.clone();
-            $builder.on_receive_request(
-                async move |request: $ty,
-                            responder: Responder<<$ty as JsonRpcRequest>::Response>,
-                            _cx: V2ConnectionTo<Agent>| {
-                    let _ = tx.send(Inbound::$variant(request, responder));
-                    Ok(())
-                },
-                agent_client_protocol::on_receive_request!(),
-            )
-        }};
-    }
-
     let builder = Client.v2().name("horizon-daemon-testkit");
-    let builder = notification!(builder, v2::UpdateSessionNotification, Update);
-    let builder = request!(builder, v2::RequestPermissionRequest, Permission);
     let transport = ByteStreams::new(write.compat_write(), read.compat());
     let task = tokio::spawn(async move {
         let _ = builder
@@ -102,12 +53,7 @@ where
     let cx = cx_rx
         .await
         .expect("the ACP connection should start its foreground task");
-    AcpClient {
-        cx,
-        inbox,
-        inbox_tx,
-        task,
-    }
+    AcpClient { cx, task }
 }
 
 impl AcpClient {
@@ -117,34 +63,6 @@ impl AcpClient {
 
     pub async fn initialize(&self, client_name: &str) -> Result<v2::InitializeResponse, Error> {
         self.request(initialize_request(client_name)).await
-    }
-
-    /// Sends `request`; its answer arrives on the inbox as
-    /// [`Inbound::Replied`], after every notification sent before it.
-    pub fn send_ordered<R: JsonRpcRequest>(&self, request: R) {
-        let inbox = self.inbox_tx.clone();
-        let method = request.method().to_string();
-        let registered = self
-            .cx
-            .send_request(request)
-            .on_receiving_result(async move |result| {
-                use agent_client_protocol::JsonRpcResponse;
-                let result = result.and_then(|response| response.into_json(&method));
-                let _ = inbox.send(Inbound::Replied(result));
-                Ok(())
-            });
-        registered.expect("the request should be sent");
-    }
-
-    /// Asks the daemon to drain. It exits inside the call, so the answer
-    /// never travels; the caller confirms the exit with
-    /// [`crate::wait_for_exit`].
-    /// Reads the next inbound message, panicking after `timeout`.
-    pub async fn next(&mut self, timeout: Duration) -> Inbound {
-        tokio::time::timeout(timeout, self.inbox.recv())
-            .await
-            .expect("timed out waiting for a message from the daemon")
-            .expect("the connection closed")
     }
 }
 

@@ -17,13 +17,9 @@ pub const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 /// Connects to `path`, retrying until the daemon's listener is up (a fresh
 /// daemon binds shortly after spawn) or panicking after a generous budget.
 pub async fn connect_with_retry(path: &Path) -> UnixStream {
-    for _ in 0..200 {
-        if let Ok(stream) = UnixStream::connect(path).await {
-            return stream;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    panic!("no daemon ever accepted a connection on {}", path.display());
+    crate::poll(async || UnixStream::connect(path).await.ok())
+        .await
+        .unwrap_or_else(|| panic!("no daemon ever accepted a connection on {}", path.display()))
 }
 
 /// Establishes the remoc connection over an already-connected stream and
