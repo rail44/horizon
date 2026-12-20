@@ -14,8 +14,8 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
+use horizon_project::{project_root_from_files, worktree_repository};
 use horizon_ui::El;
-use horizon_workspace::lineage::{project_root, worktree_repository};
 use horizon_workspace::types::{Attention, Doing, HostedActivity};
 use horizon_workspace::{PaneId, PluginPane, SessionId, SessionKind, parse_session_id};
 
@@ -648,7 +648,7 @@ impl Shell {
         let directory = directory
             .or_else(|| Some(std::env::current_dir().ok()?.to_string_lossy().into_owned()))
             .unwrap_or_else(|| "/".to_string());
-        let project = project_root(std::path::Path::new(&directory)).map_or_else(
+        let project = project_root_from_files(std::path::Path::new(&directory)).map_or_else(
             || directory.clone(),
             |root| root.to_string_lossy().into_owned(),
         );

@@ -303,7 +303,7 @@ The decisions and who made them are on board #76. What they come to:
   a session is ended) are the view's own and are not commands of the
   shell. A project is the repository a directory is in, a linked
   worktree's being the repository it is a worktree of
-  (`horizon_workspace::lineage::project_root`). A preview pane is given
+  (`horizon_project::project_root_from_files`). A preview pane is given
   neither interface. Its `access(sessions = true)` says it acts on any
   of the workspace's sessions; another extension ends only those it
   hosts. `Manage Sessions` is the extension's own command,

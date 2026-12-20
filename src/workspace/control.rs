@@ -6,9 +6,9 @@ use horizon_control::contract::{
     EnvelopeBody, Query, SessionEntry, Sessions, State, Workspace as Snapshot,
 };
 use horizon_control::host::executor::{ControlRequest, error_body};
+use horizon_project::worktree_repository;
 use horizon_shell_runtime::control_invoke::{self, Command};
 use horizon_workspace::commands::core_commands;
-use horizon_workspace::lineage::worktree_repository;
 use horizon_workspace::types::{Attention, SessionActivity};
 use horizon_workspace::{PaneId, PluginPane, SessionId, SessionKind, Workspace, parse_session_id};
 

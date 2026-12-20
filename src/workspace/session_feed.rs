@@ -6,7 +6,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use horizon_workspace::lineage::{abbreviate_directory, project_root};
+use horizon_project::project_root_from_files;
+use horizon_workspace::lineage::abbreviate_directory;
 use horizon_workspace::types::{Attention, Doing, SessionActivity, SessionSummary};
 use horizon_workspace::{SessionId, SessionKind, Workspace, parse_session_id};
 
@@ -19,7 +20,7 @@ use crate::plugin_host::{
 /// by the name of its directory, or else the directory by its path.
 fn project(directory: &Path) -> SessionProject {
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    match project_root(directory) {
+    match project_root_from_files(directory) {
         Some(root) => SessionProject {
             name: (root.file_name()).map_or_else(
                 || root.display().to_string(),

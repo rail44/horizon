@@ -5,7 +5,8 @@
 //! A project is the main repository toplevel a directory is in, as `git
 //! rev-parse --git-common-dir` answers it, canonicalized, so a linked
 //! worktree names its main checkout. Where git cannot be run (a wasm
-//! guest) it is read from the repository's own files.
+//! guest) or must not be (the shell's thread that draws) it is read from
+//! the repository's own files.
 
 use std::path::{Path, PathBuf};
 
@@ -35,36 +36,99 @@ pub fn project_root(dir: &Path) -> Option<PathBuf> {
 
 /// The main repository toplevel of `dir`, canonicalized: the parent of
 /// `git rev-parse --git-common-dir`, as the knowledge layer and the board
-/// resolve it, so a linked worktree names its main checkout.
+/// resolve it, so a linked worktree names its main checkout. A guest
+/// cannot run git: it is read from the repository's own files.
 #[cfg(target_family = "wasm")]
 pub fn project_root(dir: &Path) -> Option<PathBuf> {
-    project_root_from_files(dir).map(|root| resolved(&root).unwrap_or(root))
+    project_root_from_files(dir)
 }
 
 /// The main repository toplevel of `dir`, read from the repository's own
-/// files: the parent of the directory git keeps what its worktrees share
-/// in. For where git cannot be run (a wasm guest); it reads what
+/// files and canonicalized as [`project_root`] names it: the parent of
+/// the directory git keeps what its worktrees share in. It reads what
 /// `git rev-parse --git-common-dir` answers from, for a repository laid
-/// out as git lays one out.
+/// out as git lays one out; no `git` is run, for the shell's thread that
+/// draws and for a guest. `None` outside any repository.
 pub fn project_root_from_files(dir: &Path) -> Option<PathBuf> {
+    let root = checkout(dir)?.root()?;
+    Some(canonical(&root).unwrap_or(root))
+}
+
+/// The repository whose linked worktree `directory` is in, by its root,
+/// canonicalized as [`project_root`] names it; `None` when the nearest
+/// checkout `directory` is in is not a linked worktree (a main checkout,
+/// a submodule), or there is none. No `git` is run.
+pub fn worktree_repository(directory: &Path) -> Option<PathBuf> {
+    let checkout = checkout(directory)?;
+    if !checkout.linked {
+        return None;
+    }
+    let root = checkout.root()?;
+    Some(canonical(&root).unwrap_or(root))
+}
+
+/// A checkout as the `.git` of the nearest directory that has one names
+/// it.
+struct Checkout {
+    /// The directory git keeps what the checkouts of a repository share
+    /// in: the `.git` directory itself for a main checkout, the directory
+    /// a linked worktree's `.git` names when it names no other (a
+    /// submodule's).
+    common: PathBuf,
+    /// Whether `.git` is a linked worktree's file, which names its own
+    /// directory, and that directory the shared one.
+    linked: bool,
+}
+
+impl Checkout {
+    /// The repository this checkout is of, by its root.
+    fn root(&self) -> Option<PathBuf> {
+        plain(&self.common).parent().map(Path::to_path_buf)
+    }
+}
+
+/// The checkout `dir` is in, read from its files; `None` outside any.
+fn checkout(dir: &Path) -> Option<Checkout> {
     let (at, git) = dir.ancestors().find_map(|at| {
         let git = at.join(".git");
         std::fs::symlink_metadata(&git).ok().map(|_| (at, git))
     })?;
     // The main checkout: `.git` is the directory itself.
     if git.is_dir() {
-        return Some(at.to_path_buf());
+        return Some(Checkout {
+            common: git,
+            linked: false,
+        });
     }
     // A linked worktree: `.git` names its own directory, which names the
     // shared one.
     let text = std::fs::read_to_string(&git).ok()?;
     let own = at.join(text.trim().strip_prefix("gitdir:")?.trim());
-    let common = match std::fs::read_to_string(own.join("commondir")) {
-        Ok(shared) => own.join(shared.trim()),
+    match std::fs::read_to_string(own.join("commondir")) {
+        Ok(shared) => Some(Checkout {
+            common: own.join(shared.trim()),
+            linked: true,
+        }),
         // (A submodule's: its own directory is the shared one.)
-        Err(_) => own,
-    };
-    plain(&common).parent().map(Path::to_path_buf)
+        Err(_) => Some(Checkout {
+            common: own,
+            linked: false,
+        }),
+    }
+}
+
+/// `path` with its symbolic links followed, as [`project_root`] names a
+/// project.
+#[cfg(not(target_family = "wasm"))]
+fn canonical(path: &Path) -> Option<PathBuf> {
+    std::fs::canonicalize(path).ok()
+}
+
+/// `path` with its symbolic links followed, as [`project_root`] names a
+/// project: WASI has no `canonicalize`, so [`resolved`] answers it.
+#[cfg(target_family = "wasm")]
+fn canonical(path: &Path) -> Option<PathBuf> {
+    resolved(path)
 }
 
 /// `path` with its `.` and `..` taken out, without asking the file
@@ -183,6 +247,70 @@ mod tests {
             Some(main.clone())
         );
         assert_eq!(project_root_from_files(&root.join("elsewhere")), None);
+    }
+
+    /// Only a directory in a linked worktree names the repository the
+    /// worktree is of: a main checkout's own, even under the worktrees
+    /// kept inside it, and a directory in no repository, do not. A
+    /// worktree's `.git` is read where it names its metadata, relative or
+    /// not.
+    #[test]
+    fn a_linked_worktree_names_the_repository_it_is_of() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().canonicalize().unwrap();
+        let main = root.join("project");
+        let inside = main.join(".claude/worktrees/inside");
+        let outside = root.join("elsewhere/outside");
+        let plain_dir = root.join("notes");
+        let submodule = main.join("vendor/sub");
+        for directory in [
+            main.join(".git/worktrees/inside"),
+            main.join(".git/worktrees/outside"),
+            main.join(".git/modules/sub"),
+            main.join("src/deep"),
+            inside.join("src"),
+            outside.join("src"),
+            plain_dir.clone(),
+            submodule.clone(),
+        ] {
+            std::fs::create_dir_all(directory).unwrap();
+        }
+        let metadata = |name: &str| main.join(".git/worktrees").join(name);
+        std::fs::write(
+            inside.join(".git"),
+            format!("gitdir: {}\n", metadata("inside").display()),
+        )
+        .unwrap();
+        std::fs::write(metadata("inside").join("commondir"), "../..\n").unwrap();
+        // As git writes it with `worktree.useRelativePaths`.
+        std::fs::write(
+            outside.join(".git"),
+            "gitdir: ../../project/.git/worktrees/outside\n",
+        )
+        .unwrap();
+        std::fs::write(metadata("outside").join("commondir"), "../..\n").unwrap();
+        // A submodule's: its `.git` names a directory that names no
+        // other.
+        std::fs::write(submodule.join(".git"), "gitdir: ../../.git/modules/sub\n").unwrap();
+
+        assert_eq!(worktree_repository(&inside.join("src")), Some(main.clone()));
+        assert_eq!(
+            worktree_repository(&outside.join("src")),
+            Some(main.clone())
+        );
+        assert_eq!(worktree_repository(&main.join("src/deep")), None);
+        assert_eq!(worktree_repository(&main.join(".claude")), None);
+        assert_eq!(worktree_repository(&submodule), None);
+        assert_eq!(worktree_repository(&plain_dir), None);
+        // The repository a linked worktree is of is the project it is in.
+        assert_eq!(
+            project_root_from_files(&inside.join("src")),
+            Some(main.clone())
+        );
+        assert_eq!(
+            project_root_from_files(&outside.join("src")),
+            Some(main.clone())
+        );
     }
 
     /// The same answer as git's, for this repository's own checkout

@@ -3531,7 +3531,7 @@ fn a_past_session_is_opened_in_place_of_one_not_started() {
     // (Where the pane's session would work is in this repository: its
     // sessions of before are those at the repository's root.)
     let here = std::env::current_dir().unwrap();
-    let here = horizon_workspace::lineage::project_root(&here).unwrap_or(here);
+    let here = horizon_project::project_root(&here).unwrap_or(here);
     let here = here.to_string_lossy();
     let arguments = ["--history", "2", "--title", "Earlier work", "--cwd", &here];
     let (opened, log) = a_pane_opened(&arguments);
@@ -3559,7 +3559,7 @@ fn paint_a_session_not_started() {
     // (Where the pane's session would work is in this repository: its
     // sessions of before are those at the repository's root.)
     let here = std::env::current_dir().unwrap();
-    let here = horizon_workspace::lineage::project_root(&here).unwrap_or(here);
+    let here = horizon_project::project_root(&here).unwrap_or(here);
     let here = here.to_string_lossy();
     let arguments = ["--title", "Earlier work", "--cwd", &here];
     let config = painted_config("HORIZON_AGENT_BUILT_IN");

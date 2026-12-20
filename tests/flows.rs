@@ -1444,6 +1444,9 @@ fn the_flows_listed_in_a_worktree_are_its_repositorys() {
         format!("gitdir: {}\n", linked.display()),
     )
     .unwrap();
+    // (As git lays a linked worktree's metadata out: what it shares with
+    // the repository it is linked from.)
+    std::fs::write(linked.join("commondir"), "../..\n").unwrap();
     let directory = worktree.to_string_lossy().into_owned();
     let EnvelopeBody::Answered { text } = opened.run("flows", "list-flows", &[&directory]) else {
         panic!("no list");
