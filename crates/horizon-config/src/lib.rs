@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 pub use grants::{RawExtensionGrant, RawGrantsConfig};
 pub use layouts::{Layout, LayoutAxis, LayoutError};
@@ -105,12 +105,10 @@ pub struct RawTerminalConfig {
 /// layer (e.g. `[theme.schemes.dracula]`) to nest in the same way without
 /// reshaping either table's keys.
 ///
-/// [`Serialize`] is what lets the shell hand this section to a preview-pane
-/// plugin (`src/preview/`) as JSON and have the guest deserialize it back
-/// into the same struct the scheme resolver consumes. JSON rather than TOML:
-/// `colors` is `#[serde(flatten)]`ed and `ansi` is a sub-table, an ordering
-/// TOML's "values before tables" rule rejects.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+/// The theme is read as this struct and converted to the theme crate's
+/// `Written` seed (`horizon-theme-css`'s `written`), which the scheme
+/// resolver consumes.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct RawThemeConfig {
     pub ansi: RawThemeAnsiConfig,
@@ -161,7 +159,7 @@ where
 /// seed" decision; the ten bright/black/white slots are derived-only and no
 /// longer configurable). See `ui::theme::ansi` for the built-in defaults
 /// each falls back to when unset here.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct RawThemeAnsiConfig {
     pub red: Option<String>,

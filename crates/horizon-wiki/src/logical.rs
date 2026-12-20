@@ -34,9 +34,6 @@ pub struct LogicalText {
 pub struct Block {
     /// The block's bytes in the body.
     pub range: Range<usize>,
-    /// For a list item, which top-level list it belongs to (counted in
-    /// order), so a view can keep a list's items together.
-    pub list: Option<usize>,
 }
 
 /// `body` split into [`Block`]s, in order, parsed as
@@ -45,9 +42,7 @@ pub struct Block {
 /// marker, and an ordered item its number.
 pub fn page_blocks(body: &str) -> Vec<Block> {
     let mut blocks = Vec::new();
-    let mut lists = 0usize;
     let mut depth = 0usize;
-    let mut top_level_list: Option<usize> = None;
     for (event, range) in Parser::new_ext(body, horizon_markdown::options()).into_offset_iter() {
         match event {
             Event::Start(tag) => {
@@ -55,20 +50,14 @@ pub fn page_blocks(body: &str) -> Vec<Block> {
                     continue;
                 }
                 if depth == 0 {
-                    match tag {
-                        Tag::List(_) => top_level_list = Some(lists),
-                        _ => blocks.push(Block {
+                    if !matches!(tag, Tag::List(_)) {
+                        blocks.push(Block {
                             range: block_range(body, range),
-                            list: None,
-                        }),
+                        });
                     }
-                } else if depth == 1
-                    && tag == Tag::Item
-                    && let Some(list) = top_level_list
-                {
+                } else if depth == 1 && tag == Tag::Item {
                     blocks.push(Block {
                         range: block_range(body, range),
-                        list: Some(list),
                     });
                 }
                 depth += 1;
@@ -78,13 +67,9 @@ pub fn page_blocks(body: &str) -> Vec<Block> {
                     continue;
                 }
                 depth = depth.saturating_sub(1);
-                if depth == 0 && matches!(end, TagEnd::List(_)) && top_level_list.take().is_some() {
-                    lists += 1;
-                }
             }
             Event::Rule if depth == 0 => blocks.push(Block {
                 range: block_range(body, range),
-                list: None,
             }),
             _ => {}
         }
@@ -112,39 +97,11 @@ fn block_range(body: &str, mut range: Range<usize>) -> Range<usize> {
 }
 
 fn is_block_start(tag: &Tag) -> bool {
-    matches!(
-        tag,
-        Tag::Paragraph
-            | Tag::Heading { .. }
-            | Tag::BlockQuote(_)
-            | Tag::CodeBlock(_)
-            | Tag::List(_)
-            | Tag::Item
-            | Tag::FootnoteDefinition(_)
-            | Tag::Table(_)
-            | Tag::TableHead
-            | Tag::TableRow
-            | Tag::TableCell
-            | Tag::HtmlBlock
-    )
+    is_logical_block_start(tag) || matches!(tag, Tag::HtmlBlock)
 }
 
 fn is_block_end(end: &TagEnd) -> bool {
-    matches!(
-        end,
-        TagEnd::Paragraph
-            | TagEnd::Heading(_)
-            | TagEnd::BlockQuote(_)
-            | TagEnd::CodeBlock
-            | TagEnd::List(_)
-            | TagEnd::Item
-            | TagEnd::FootnoteDefinition
-            | TagEnd::Table
-            | TagEnd::TableHead
-            | TagEnd::TableRow
-            | TagEnd::TableCell
-            | TagEnd::HtmlBlock
-    )
+    is_logical_block_end(end) || matches!(end, TagEnd::HtmlBlock)
 }
 
 fn is_logical_block_start(tag: &Tag) -> bool {
@@ -412,20 +369,20 @@ mod tests {
     fn a_page_splits_into_blocks_and_lists_into_their_items() {
         let body =
             "# Title\n\nOne paragraph.\n\n- a\n- b\n  - nested\n\n3. c\n4. d\n\n```sh\nx\n```\n";
-        let blocks: Vec<(&str, Option<usize>)> = page_blocks(body)
+        let blocks: Vec<&str> = page_blocks(body)
             .into_iter()
-            .map(|block| (body[block.range].trim_end(), block.list))
+            .map(|block| body[block.range].trim_end())
             .collect();
         assert_eq!(
             blocks,
             [
-                ("# Title", None),
-                ("One paragraph.", None),
-                ("- a", Some(0)),
-                ("- b\n  - nested", Some(0)),
-                ("3. c", Some(1)),
-                ("4. d", Some(1)),
-                ("```sh\nx\n```", None),
+                "# Title",
+                "One paragraph.",
+                "- a",
+                "- b\n  - nested",
+                "3. c",
+                "4. d",
+                "```sh\nx\n```",
             ]
         );
     }
@@ -485,17 +442,10 @@ mod tests {
         let body = "- one\n  - a\n    - i\n- two\n\n1. x\n   1. y\n";
         let logical = LogicalText::of_markdown(body);
         assert_eq!(logical.as_str(), "one\na\ni\ntwo\nx\ny");
-        let blocks: Vec<(&str, Option<usize>)> = page_blocks(body)
+        let blocks: Vec<&str> = page_blocks(body)
             .into_iter()
-            .map(|block| (body[block.range].trim_end(), block.list))
+            .map(|block| body[block.range].trim_end())
             .collect();
-        assert_eq!(
-            blocks,
-            [
-                ("- one\n  - a\n    - i", Some(0)),
-                ("- two", Some(0)),
-                ("1. x\n   1. y", Some(1)),
-            ]
-        );
+        assert_eq!(blocks, ["- one\n  - a\n    - i", "- two", "1. x\n   1. y",]);
     }
 }

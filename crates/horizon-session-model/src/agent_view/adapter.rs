@@ -13,11 +13,10 @@
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
-use std::time::Duration;
 
 use super::turns::{
     ToolCallView, build_tool_call_views, group_into_turns, humanize_duration, receipt_summary,
-    segment_bursts, tool_call_body,
+    segment_bursts, since, tool_call_body,
 };
 use crate::agent_display::chrome;
 use crate::agent_display::{
@@ -30,6 +29,7 @@ use crate::agent_model::{
     PlanItemStatus, SessionMessage, SessionPhase, Subagent, ToolCallIdentity, ToolCallStatus,
     ToolOutcome, TurnEnd, TurnEndReason, TurnSpan, actionable_pending_approval_identities_in,
 };
+use crate::title::clamped;
 
 /// The display model, and the identity behind each approval id it carries.
 #[derive(Clone, Debug, PartialEq)]
@@ -291,21 +291,13 @@ fn terminal_line(id: &str, terminal: Option<&BackgroundTerminal>, now_ms: u64) -
         .and_then(|command| command.lines().find(|line| !line.trim().is_empty()))
         .map(str::trim);
     let description = match command {
-        Some(command) if command.chars().count() > COMMAND_SHOWN => {
-            let cut: String = command.chars().take(COMMAND_SHOWN - 1).collect();
-            format!("{cut}…")
-        }
-        Some(command) => command.to_string(),
+        Some(command) => clamped(command, COMMAND_SHOWN),
         None => "terminal".to_string(),
     };
     Task {
         description,
-        elapsed: (terminal.map(|terminal| {
-            humanize_duration(Duration::from_millis(
-                now_ms.saturating_sub(terminal.seen_at_epoch_ms),
-            ))
-        }))
-        .unwrap_or_default(),
+        elapsed: (terminal.map(|terminal| since(terminal.seen_at_epoch_ms, now_ms)))
+            .unwrap_or_default(),
         activity: "running".to_string(),
         approval: None,
         stop: (terminal.is_some_and(|terminal| terminal.cancellable))
@@ -316,9 +308,7 @@ fn terminal_line(id: &str, terminal: Option<&BackgroundTerminal>, now_ms: u64) -
 fn task_line(subagent: &Subagent, now_ms: u64) -> Task {
     Task {
         description: subagent.title.clone().unwrap_or_else(|| "task".to_string()),
-        elapsed: humanize_duration(Duration::from_millis(
-            now_ms.saturating_sub(subagent.seen_at_epoch_ms),
-        )),
+        elapsed: since(subagent.seen_at_epoch_ms, now_ms),
         activity: if subagent.waiting {
             "waiting for approval"
         } else {

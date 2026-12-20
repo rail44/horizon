@@ -1,8 +1,8 @@
 //! [`Scheme`] resolution: the `[theme]`/`[theme.ansi]` seed derivation
-//! (`docs/theme-design.md`), and the accent helpers ([`SeedHues`],
-//! [`resolve_accent`]).
+//! (`docs/theme-design.md`), and the accent helper ([`resolve_accent`]).
 
 use super::palette::{blend, contrast_snap, parse_hex};
+use super::seed::HueSlot;
 use super::warnings::{warn_invalid_theme_ansi, warn_invalid_theme_colors};
 use super::written::Written;
 
@@ -16,7 +16,7 @@ pub const CURSOR_DEFAULT: u32 = 0x84dcc6; // ACCENT_DEFAULT
 // palette) -- not a coincidence `scheme_from` relies on: since the seed
 // derivation (`docs/theme-design.md`), the *candidate* fed to
 // [`contrast_snap`] for each of these roles is the resolved ANSI
-// hue itself (`SeedHues`), not these constants, so a `[theme.ansi]`
+// hue itself, not these constants, so a `[theme.ansi]`
 // override now reaches the matching unset semantic color too. These four
 // constants are kept only as `#[cfg(test)]` fixtures (their numeric
 // equality with `ANSI16_DEFAULT`'s red/yellow/green/blue is exactly what
@@ -203,39 +203,20 @@ impl Scheme {
     }
 }
 
-/// The six ANSI-shaped hues that double as the seed's hue set
-/// (`docs/theme-design.md`: "promote the existing [`theme.ansi`]
-/// setting"), resolved once at the top of [`scheme_from`] -- both
-/// [`resolve_accent`]'s slot-name lookup and the semantic-color/
-/// bright-hue derivations below read from here rather than re-resolving
-/// `[theme.ansi]` themselves.
-struct SeedHues {
-    red: u32,
-    green: u32,
-    yellow: u32,
-    blue: u32,
-    magenta: u32,
-    cyan: u32,
-}
-
 /// `accent`'s value, resolved from either a `[theme.ansi]` slot name
 /// (`"red"`/`"green"`/`"yellow"`/`"blue"`/`"magenta"`/`"cyan"`) or a plain
 /// hex string (`docs/theme-design.md`: "a slot reference ... or a direct
 /// hex"). A slot name resolves to that slot's already-resolved value
 /// (`hues`, post `[theme.ansi]` overrides), so every downstream accent
 /// derivation is identical regardless of which spelling was used.
-fn resolve_accent(colors_accent: Option<&String>, hues: &SeedHues, default: u32) -> u32 {
+fn resolve_accent(colors_accent: Option<&String>, hues: &[u32; 6], default: u32) -> u32 {
     let Some(value) = colors_accent else {
         return default;
     };
-    match value.trim() {
-        "red" => hues.red,
-        "green" => hues.green,
-        "yellow" => hues.yellow,
-        "blue" => hues.blue,
-        "magenta" => hues.magenta,
-        "cyan" => hues.cyan,
-        hex => parse_hex(hex).unwrap_or(default),
+    let value = value.trim();
+    match HueSlot::from_config_key(value) {
+        Some(slot) => hues[slot.index()],
+        None => parse_hex(value).unwrap_or(default),
     }
 }
 
@@ -254,22 +235,19 @@ pub fn resolve_text_contrast(raw: Option<f64>) -> f64 {
 pub fn scheme_from(raw: &Written) -> Scheme {
     warn_invalid_theme_colors(raw);
     warn_invalid_theme_ansi(&raw.ansi);
-    let ansi_slot = |value: &Option<String>, default: u32| {
-        value.as_deref().and_then(parse_hex).unwrap_or(default)
-    };
-    let ansi_raw = &raw.ansi;
 
     // The seed: the six hue slots (doubling as `[theme.ansi]`'s normal
     // colors), the `surface_base` anchor and `text_contrast`. Resolved ahead of everything
     // else: every derived role below reads from these and `accent`.
-    let hues = SeedHues {
-        red: ansi_slot(&ansi_raw.red, ANSI16_DEFAULT[1]),
-        green: ansi_slot(&ansi_raw.green, ANSI16_DEFAULT[2]),
-        yellow: ansi_slot(&ansi_raw.yellow, ANSI16_DEFAULT[3]),
-        blue: ansi_slot(&ansi_raw.blue, ANSI16_DEFAULT[4]),
-        magenta: ansi_slot(&ansi_raw.magenta, ANSI16_DEFAULT[5]),
-        cyan: ansi_slot(&ansi_raw.cyan, ANSI16_DEFAULT[6]),
-    };
+    let hues = raw.ansi.resolved([
+        ANSI16_DEFAULT[1],
+        ANSI16_DEFAULT[2],
+        ANSI16_DEFAULT[3],
+        ANSI16_DEFAULT[4],
+        ANSI16_DEFAULT[5],
+        ANSI16_DEFAULT[6],
+    ]);
+    let [red, green, yellow, blue, magenta, cyan] = hues;
     // The seed's own anchor -- `surface_base`, now the ONLY source for
     // both the UI's and the terminal's background (`terminal_background`
     // was retired as a key alongside every other role override, so there
@@ -287,10 +265,10 @@ pub fn scheme_from(raw: &Written) -> Scheme {
     let text_subtle =
         super::oklab::step_lightness_toward(background, foreground, TEXT_SUBTLE_LADDER_FRACTION);
     let accent = resolve_accent(raw.accent.as_ref(), &hues, CURSOR_DEFAULT);
-    let danger = contrast_snap(hues.red, background);
-    let warning = contrast_snap(hues.yellow, background);
-    let success = contrast_snap(hues.green, background);
-    let info = contrast_snap(hues.blue, background);
+    let danger = contrast_snap(red, background);
+    let warning = contrast_snap(yellow, background);
+    let success = contrast_snap(green, background);
+    let info = contrast_snap(blue, background);
     let surface_panel =
         super::oklab::step_lightness_toward(background, foreground, SURFACE_PANEL_STEP);
     let surface_chrome =
@@ -327,18 +305,15 @@ pub fn scheme_from(raw: &Written) -> Scheme {
     // projection from landing precisely on `(1,1,1)`).
     let ansi_bright_white =
         super::oklab::emphasize_lightness(foreground, BRIGHT_HUE_EMPHASIS_DELTA, dark);
-    let ansi_bright_red =
-        super::oklab::emphasize_lightness(hues.red, BRIGHT_HUE_EMPHASIS_DELTA, dark);
+    let ansi_bright_red = super::oklab::emphasize_lightness(red, BRIGHT_HUE_EMPHASIS_DELTA, dark);
     let ansi_bright_green =
-        super::oklab::emphasize_lightness(hues.green, BRIGHT_HUE_EMPHASIS_DELTA, dark);
+        super::oklab::emphasize_lightness(green, BRIGHT_HUE_EMPHASIS_DELTA, dark);
     let ansi_bright_yellow =
-        super::oklab::emphasize_lightness(hues.yellow, BRIGHT_HUE_EMPHASIS_DELTA, dark);
-    let ansi_bright_blue =
-        super::oklab::emphasize_lightness(hues.blue, BRIGHT_HUE_EMPHASIS_DELTA, dark);
+        super::oklab::emphasize_lightness(yellow, BRIGHT_HUE_EMPHASIS_DELTA, dark);
+    let ansi_bright_blue = super::oklab::emphasize_lightness(blue, BRIGHT_HUE_EMPHASIS_DELTA, dark);
     let ansi_bright_magenta =
-        super::oklab::emphasize_lightness(hues.magenta, BRIGHT_HUE_EMPHASIS_DELTA, dark);
-    let ansi_bright_cyan =
-        super::oklab::emphasize_lightness(hues.cyan, BRIGHT_HUE_EMPHASIS_DELTA, dark);
+        super::oklab::emphasize_lightness(magenta, BRIGHT_HUE_EMPHASIS_DELTA, dark);
+    let ansi_bright_cyan = super::oklab::emphasize_lightness(cyan, BRIGHT_HUE_EMPHASIS_DELTA, dark);
 
     // Resolved ahead of the struct literal (rather than inline, like the
     // roles above) so `diff_added_text`/`diff_removed_text`'s own default
@@ -355,12 +330,12 @@ pub fn scheme_from(raw: &Written) -> Scheme {
         cursor: accent,
         ansi: [
             ansi_black,
-            hues.red,
-            hues.green,
-            hues.yellow,
-            hues.blue,
-            hues.magenta,
-            hues.cyan,
+            red,
+            green,
+            yellow,
+            blue,
+            magenta,
+            cyan,
             ansi_white,
             ansi_bright_black,
             ansi_bright_red,

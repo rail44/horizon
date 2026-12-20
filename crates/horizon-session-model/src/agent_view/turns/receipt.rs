@@ -20,6 +20,11 @@ pub fn humanize_duration(elapsed: Duration) -> String {
     }
 }
 
+/// How long ago `seen_ms` was, as [`humanize_duration`] words it.
+pub fn since(seen_ms: u64, now_ms: u64) -> String {
+    humanize_duration(Duration::from_millis(now_ms.saturating_sub(seen_ms)))
+}
+
 /// A burst's summary: `Read {n} files · Edited {n} files · Ran {n}
 /// commands · {n} searches`, only the non-zero parts. The aggregate counts
 /// the calls that succeeded; a call still running or failed is counted by

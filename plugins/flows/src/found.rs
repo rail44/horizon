@@ -36,18 +36,10 @@ pub fn declared(directory: &str) -> Result<Declared, String> {
 /// session kept across flows is one of and works in: the checkout, or
 /// for a linked worktree, the checkout it is linked from.
 pub fn repository(directory: &str) -> String {
-    let checkout = checkout(Path::new(directory));
-    // (A linked worktree's `.git` is a file that names its directory
-    // under the repository's own, `<repository>/.git/worktrees/<name>`.)
-    let linked = std::fs::read_to_string(checkout.join(".git")).ok();
-    let from = linked.as_deref().and_then(|named| {
-        let directory = named.trim().strip_prefix("gitdir:")?.trim();
-        Some(&directory[..directory.find("/.git/worktrees/")?])
-    });
-    match from {
-        Some(repository) => repository.to_string(),
-        None => checkout.to_string_lossy().into_owned(),
-    }
+    let directory = Path::new(directory);
+    let root = horizon_project::project_root_from_files(directory)
+        .unwrap_or_else(|| checkout(directory).to_path_buf());
+    root.to_string_lossy().into_owned()
 }
 
 /// The flow `name`, for one that works in `directory`: read and checked,

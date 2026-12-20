@@ -145,17 +145,7 @@ impl Seed {
             .and_then(parse_hex)
             .unwrap_or(fallback.surface_base);
 
-        let ansi_slot = |raw_value: &Option<String>, resolved: u32| {
-            raw_value.as_deref().and_then(parse_hex).unwrap_or(resolved)
-        };
-        let hues = [
-            ansi_slot(&raw.ansi.red, fallback.hues[0]),
-            ansi_slot(&raw.ansi.green, fallback.hues[1]),
-            ansi_slot(&raw.ansi.yellow, fallback.hues[2]),
-            ansi_slot(&raw.ansi.blue, fallback.hues[3]),
-            ansi_slot(&raw.ansi.magenta, fallback.hues[4]),
-            ansi_slot(&raw.ansi.cyan, fallback.hues[5]),
-        ];
+        let hues = raw.ansi.resolved(fallback.hues);
 
         let accent = match raw.accent.as_deref().map(str::trim) {
             Some(name) if HueSlot::from_config_key(name).is_some() => {

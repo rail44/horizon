@@ -26,14 +26,17 @@ pub fn derive_session_title(raw: &str) -> Option<String> {
     if collapsed.is_empty() {
         return None;
     }
-    if collapsed.chars().count() <= MAX_TITLE_CHARS {
-        return Some(collapsed);
+    Some(clamped(&collapsed, MAX_TITLE_CHARS))
+}
+
+/// `text` clamped to at most `max` characters, with an ellipsis as the last
+/// one when it had to be cut.
+pub(crate) fn clamped(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
     }
-    let kept = collapsed
-        .chars()
-        .take(MAX_TITLE_CHARS - 1)
-        .collect::<String>();
-    Some(format!("{kept}…"))
+    let kept = text.chars().take(max - 1).collect::<String>();
+    format!("{kept}…")
 }
 
 #[cfg(test)]

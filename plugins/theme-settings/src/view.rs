@@ -11,6 +11,7 @@ use horizon_ui::{Accessor, Setter};
 use std::rc::Rc;
 
 use horizon_components::{Button, ButtonKind, ColorPicker, Range, Select, Slider};
+use horizon_theme::palette;
 use horizon_theme::scheme::{Scheme, TEXT_CONTRAST_FLOOR, scheme_from};
 use horizon_theme::seed::{AccentValue, HueSlot, Seed};
 use horizon_ui::guest::bindings::horizon::ui::theme as host;
@@ -419,7 +420,7 @@ fn preview(shared: Shared) -> El {
                 |item| {
                     let (title, rows) = &item.get();
                     let chip = |(name, color): &(&str, u32)| {
-                        let color = format!("background: #{color:06x}");
+                        let color = format!("background: {}", palette::hex(*color));
                         el("div")
                             .class(styles::CHIP)
                             .child(el("div").class(styles::COLOR_OF).attr("style", &color))

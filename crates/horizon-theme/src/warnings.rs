@@ -5,16 +5,14 @@
 //! not have is for whoever reads the configuration file to tell of.
 
 use super::palette::parse_hex;
+use super::seed::HueSlot;
 use super::written::{Written, WrittenAnsi};
 
 /// One warning for each of `surface_base` and `accent` that is written
 /// and cannot be read.
 fn theme_color_warnings(written: &Written) -> Vec<String> {
     let accent_reads = |value: &str| {
-        matches!(
-            value.trim(),
-            "red" | "green" | "yellow" | "blue" | "magenta" | "cyan"
-        ) || parse_hex(value).is_some()
+        HueSlot::from_config_key(value.trim()).is_some() || parse_hex(value).is_some()
     };
     let unparsable = |key: &str, value: &str| {
         format!("[theme]: unparsable value {value:?} for key {key:?}, using the built-in default")
@@ -49,23 +47,15 @@ pub fn warn_invalid_theme_colors(written: &Written) {
 /// `config.example.toml`'s own `[theme.ansi]` doc promises for these six
 /// slots: hex-parsability ([`parse_hex`]).
 fn theme_ansi_warnings(ansi: &WrittenAnsi) -> Vec<String> {
-    let slots: [(&str, &Option<String>); 6] = [
-        ("red", &ansi.red),
-        ("green", &ansi.green),
-        ("yellow", &ansi.yellow),
-        ("blue", &ansi.blue),
-        ("magenta", &ansi.magenta),
-        ("cyan", &ansi.cyan),
-    ];
-    let mut warnings: Vec<String> = slots
-        .into_iter()
-        .filter_map(|(name, value)| {
-            let value = value.as_deref()?;
+    let mut warnings: Vec<String> = (HueSlot::ALL.into_iter())
+        .filter_map(|slot| {
+            let value = ansi.get(slot)?;
             if parse_hex(value).is_some() {
                 None
             } else {
                 Some(format!(
-                    "[theme.ansi]: unparsable value {value:?} for key {name:?}, using the built-in default"
+                    "[theme.ansi]: unparsable value {value:?} for key {:?}, using the built-in default",
+                    slot.config_key()
                 ))
             }
         })

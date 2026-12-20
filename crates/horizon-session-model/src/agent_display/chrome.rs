@@ -79,7 +79,8 @@ pub fn failed_calls(count: usize) -> String {
 
 /// The line under an output whose tail was cut.
 pub fn more_lines(count: usize) -> String {
-    format!("… {count} more lines")
+    let line = if count == 1 { "line" } else { "lines" };
+    format!("… {count} more {line}")
 }
 
 /// One background task's line.
@@ -88,4 +89,15 @@ pub fn task_line(task: &Task) -> String {
         "Background · {} · {} · {}",
         task.description, task.elapsed, task.activity
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_omitted_line_is_singular() {
+        assert_eq!(more_lines(1), "… 1 more line");
+        assert_eq!(more_lines(2), "… 2 more lines");
+    }
 }
