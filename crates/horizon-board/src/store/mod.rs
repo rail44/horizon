@@ -186,10 +186,6 @@ impl Store {
         self.done(Request::SetDependencies { id, depends_on }).await
     }
 
-    pub async fn post_message(&self, id: u64, message: crate::Comment) -> Result<(), StoreError> {
-        self.done(Request::PostMessage { id, message }).await
-    }
-
     pub async fn mark_read(
         &self,
         id: u64,

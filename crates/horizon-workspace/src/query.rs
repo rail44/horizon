@@ -205,14 +205,6 @@ impl Workspace {
         self.pane(pane_id).and_then(|pane| pane.session_id)
     }
 
-    /// Test-only: the shell resolves a terminal pane's session by `PaneId`
-    /// (`terminal_session_id`) rather than a visible index.
-    #[cfg(test)]
-    pub fn visible_terminal_session_id(&self, index: usize) -> Option<SessionId> {
-        let pane_id = self.visible_pane_id(index)?;
-        self.terminal_session_id(pane_id)
-    }
-
     /// Test-only: the shell resolves an agent pane's session by `PaneId`
     /// (`hosted_session_id`) rather than a visible index.
     #[cfg(test)]

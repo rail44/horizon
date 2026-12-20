@@ -306,20 +306,4 @@ impl TerminalFrame {
             .collect::<Vec<_>>()
             .join("\n")
     }
-
-    pub fn from_text(text: String) -> Self {
-        let lines = (text.lines())
-            .map(|line| TerminalLine::of(line, TerminalStyle::default()))
-            .collect();
-        Self {
-            lines,
-            cursor: None,
-            selection: None,
-            mouse_reporting: false,
-            palette_overrides: Vec::new(),
-            scrollback_available: false,
-            back: 0,
-            below: None,
-        }
-    }
 }

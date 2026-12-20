@@ -48,11 +48,6 @@ impl Store {
         data_home.join("horizon").join("wiki")
     }
 
-    /// [`Self::for_project`] under the data home `data_home`.
-    pub fn for_project_in(data_home: &Path, project_root: &Path) -> Self {
-        Self::at(Self::wiki_root_in(data_home).join(horizon_project::sanitized(project_root)))
-    }
-
     /// The store of the project `dir` is in (any worktree of it resolves to
     /// the main repository). `None` outside a repository.
     pub fn for_dir(dir: &Path) -> Option<Self> {
