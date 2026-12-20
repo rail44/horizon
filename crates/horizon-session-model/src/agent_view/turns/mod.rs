@@ -43,7 +43,7 @@ pub fn cap_lines_tail(mut lines: Vec<String>, max_lines: usize) -> (Vec<String>,
 pub mod test_support {
     use serde_json::Value;
 
-    use super::{DiffLine, DiffLineKind};
+    use crate::agent_display::{DiffKind, DiffLine};
     use crate::agent_model::{
         AgentFrameItem, Message, MessageRole, Permission, Thought, ToolCall, ToolCallIdentity,
         ToolCallStatus, ToolContent, ToolKind,
@@ -258,7 +258,7 @@ pub mod test_support {
         })
     }
 
-    pub fn diff_texts(lines: &[DiffLine]) -> Vec<(DiffLineKind, &str)> {
+    pub fn diff_texts(lines: &[DiffLine]) -> Vec<(DiffKind, &str)> {
         lines
             .iter()
             .map(|line| (line.kind, line.text.as_str()))

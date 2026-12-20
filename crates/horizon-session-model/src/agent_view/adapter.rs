@@ -16,14 +16,14 @@ use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::turns::{
-    DiffLineKind, ToolCallBody, ToolCallView, build_tool_call_views, group_into_turns,
-    humanize_duration, receipt_summary, segment_bursts, tool_call_body,
+    ToolCallView, build_tool_call_views, group_into_turns, humanize_duration, receipt_summary,
+    segment_bursts, tool_call_body,
 };
 use crate::agent_display::chrome;
 use crate::agent_display::{
-    Approval, ApprovalKind, ApprovalOption, Call, CallBody, CallStatus, ComposerMode, DiffKind,
-    DiffLine, Ended, Live, Message, Notice, PlanMark, PlanView, PlanViewBody, Receipt, Stoppable,
-    Task, Tone, Transcript, Turn, TurnPart, TurnState, Unit, UsageView,
+    Approval, ApprovalKind, ApprovalOption, Call, CallBody, CallStatus, ComposerMode, Ended, Live,
+    Message, Notice, PlanMark, PlanView, PlanViewBody, Receipt, Stoppable, Task, Tone, Transcript,
+    Turn, TurnPart, TurnState, Unit, UsageView,
 };
 use crate::agent_model::{
     AgentFrameItem, AgentModel, BackgroundTerminal, MessageRole, Permission, PlanBody,
@@ -751,32 +751,7 @@ fn body(items: &[AgentFrameItem], view: &ToolCallView) -> Option<CallBody> {
     if !view.finished() {
         return None;
     }
-    let body = match tool_call_body(items, view)? {
-        ToolCallBody::Diff { lines, omitted } => {
-            let mut lines: Vec<DiffLine> = lines
-                .into_iter()
-                .map(|line| DiffLine {
-                    kind: match line.kind {
-                        DiffLineKind::Context => DiffKind::Context,
-                        DiffLineKind::Added => DiffKind::Added,
-                        DiffLineKind::Removed => DiffKind::Removed,
-                    },
-                    text: line.text,
-                })
-                .collect();
-            if omitted > 0 {
-                lines.push(DiffLine {
-                    kind: DiffKind::Context,
-                    text: chrome::more_lines(omitted),
-                });
-            }
-            CallBody::Diff(lines)
-        }
-        ToolCallBody::Output { lines, omitted } | ToolCallBody::Raw { lines, omitted } => {
-            CallBody::Output { lines, omitted }
-        }
-        ToolCallBody::Text(text) => CallBody::Text(text),
-    };
+    let body = tool_call_body(items, view)?;
     let empty = match &body {
         CallBody::Diff(lines) => lines.is_empty(),
         CallBody::Output { lines, omitted } => lines.is_empty() && *omitted == 0,
@@ -807,6 +782,7 @@ mod tests {
         tool_finished, tool_requested, user_message,
     };
     use super::*;
+    use crate::agent_display::DiffKind;
     use crate::agent_model::{
         AgentFrameItem, Compaction, ModelSelection, Notice, SessionPhase, Subagent,
     };

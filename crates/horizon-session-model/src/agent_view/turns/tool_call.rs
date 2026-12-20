@@ -5,42 +5,9 @@
 use serde_json::Value;
 
 use super::{ToolCallView, cap_lines_head, cap_lines_tail, tool_call_source};
+use crate::agent_display::chrome;
+use crate::agent_display::{CallBody, DiffKind, DiffLine};
 use crate::agent_model::{AgentFrameItem, ToolCall, ToolContent, ToolKind};
-
-/// One line of a diff body: `Context` lines are painted with neither role;
-/// `Added`/`Removed` pair with the theme's diff colors in the view.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DiffLineKind {
-    Context,
-    Added,
-    Removed,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DiffLine {
-    pub kind: DiffLineKind,
-    pub text: String,
-}
-
-/// A tool call's expanded-row body. Every line list is height-capped; the
-/// view also wraps it in a scrollable, height-bounded container.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ToolCallBody {
-    /// A change of files, from its patch; `omitted` counts the lines past
-    /// the cap.
-    Diff {
-        lines: Vec<DiffLine>,
-        omitted: usize,
-    },
-    /// Lines of text: a command's output (its tail kept), a new file's
-    /// content, or text the call gives (their head kept).
-    Output { lines: Vec<String>, omitted: usize },
-    /// One line the call gives.
-    Text(String),
-    /// A call that gives nothing to draw: its name, input and output as
-    /// JSON.
-    Raw { lines: Vec<String>, omitted: usize },
-}
 
 /// Diff body line cap.
 const MAX_DIFF_LINES: usize = 300;
@@ -55,14 +22,14 @@ fn pretty_json(value: &Value) -> String {
 }
 
 /// The raw body: the call's name, input and output.
-fn raw_body(call: &ToolCall) -> ToolCallBody {
+fn raw_body(call: &ToolCall) -> CallBody {
     let mut text = format!("{}\ninput: {}", call.tool_id, pretty_json(&call.input));
     if let Some(output) = &call.output {
         text.push_str(&format!("\noutput: {}", pretty_json(output)));
     }
     let (lines, omitted) =
         cap_lines_head(text.lines().map(str::to_string).collect(), MAX_TEXT_LINES);
-    ToolCallBody::Raw { lines, omitted }
+    CallBody::Output { lines, omitted }
 }
 
 /// A patch's lines as a diff body: its changed and context lines, with a
@@ -75,7 +42,7 @@ fn patch_lines(patch: &str) -> Vec<DiffLine> {
         .count();
     let hunks = patch.lines().filter(|line| line.starts_with("@@")).count();
     let context = |text: String| DiffLine {
-        kind: DiffLineKind::Context,
+        kind: DiffKind::Context,
         text,
     };
     let mut lines = Vec::new();
@@ -97,12 +64,12 @@ fn patch_lines(patch: &str) -> Vec<DiffLine> {
             }
         } else if let Some(text) = line.strip_prefix('+') {
             lines.push(DiffLine {
-                kind: DiffLineKind::Added,
+                kind: DiffKind::Added,
                 text: text.to_string(),
             });
         } else if let Some(text) = line.strip_prefix('-') {
             lines.push(DiffLine {
-                kind: DiffLineKind::Removed,
+                kind: DiffKind::Removed,
                 text: text.to_string(),
             });
         } else {
@@ -113,7 +80,7 @@ fn patch_lines(patch: &str) -> Vec<DiffLine> {
 }
 
 /// The body of a finished call, from its content.
-pub fn build_tool_call_body(call: &ToolCall) -> ToolCallBody {
+pub fn build_tool_call_body(call: &ToolCall) -> CallBody {
     // Each change's files (with whether each was added) and its patch.
     type Change<'a> = (&'a [(String, bool)], Option<&'a str>);
     let diffs: Vec<Change> = (call.content.iter())
@@ -129,7 +96,7 @@ pub fn build_tool_call_body(call: &ToolCall) -> ToolCallBody {
             let paths: Vec<&str> = (diffs.iter())
                 .flat_map(|(changes, _)| changes.iter().map(|(path, _)| path.as_str()))
                 .collect();
-            return ToolCallBody::Text(paths.join(", "));
+            return CallBody::Text(paths.join(", "));
         }
         let lines: Vec<DiffLine> = patches.into_iter().flat_map(patch_lines).collect();
         // A file only added reads as its content.
@@ -137,10 +104,16 @@ pub fn build_tool_call_body(call: &ToolCall) -> ToolCallBody {
         if added {
             let text: Vec<String> = lines.into_iter().map(|line| line.text).collect();
             let (lines, omitted) = cap_lines_head(text, MAX_TEXT_LINES);
-            return ToolCallBody::Output { lines, omitted };
+            return CallBody::Output { lines, omitted };
         }
-        let (lines, omitted) = cap_lines_head(lines, MAX_DIFF_LINES);
-        return ToolCallBody::Diff { lines, omitted };
+        let (mut lines, omitted) = cap_lines_head(lines, MAX_DIFF_LINES);
+        if omitted > 0 {
+            lines.push(DiffLine {
+                kind: DiffKind::Context,
+                text: chrome::more_lines(omitted),
+            });
+        }
+        return CallBody::Diff(lines);
     }
     let texts: Vec<&str> = (call.content.iter())
         .filter_map(|content| match content {
@@ -160,19 +133,19 @@ pub fn build_tool_call_body(call: &ToolCall) -> ToolCallBody {
     match (call.kind, lines.as_slice()) {
         (ToolKind::Execute, _) => {
             let (lines, omitted) = cap_lines_tail(lines, COMMAND_TAIL_LINES);
-            ToolCallBody::Output { lines, omitted }
+            CallBody::Output { lines, omitted }
         }
-        (_, [line]) => ToolCallBody::Text(line.clone()),
+        (_, [line]) => CallBody::Text(line.clone()),
         _ => {
             let (lines, omitted) = cap_lines_head(lines, MAX_TEXT_LINES);
-            ToolCallBody::Output { lines, omitted }
+            CallBody::Output { lines, omitted }
         }
     }
 }
 
 /// Builds a row's body from the call item `build_tool_call_views` bound the
 /// view to. `items` must be the same slice used to build `call`.
-pub fn tool_call_body(items: &[AgentFrameItem], call: &ToolCallView) -> Option<ToolCallBody> {
+pub fn tool_call_body(items: &[AgentFrameItem], call: &ToolCallView) -> Option<CallBody> {
     Some(build_tool_call_body(tool_call_source(items, call)?))
 }
 
@@ -215,16 +188,16 @@ mod tests {
             ToolKind::Edit,
             vec![diff(&[("/w/a", false)], Some(patch))],
         ));
-        let ToolCallBody::Diff { lines, omitted: 0 } = body else {
+        let CallBody::Diff(lines) = body else {
             panic!("{body:?}");
         };
         assert_eq!(
             diff_texts(&lines),
             [
-                (DiffLineKind::Context, "a"),
-                (DiffLineKind::Removed, "b"),
-                (DiffLineKind::Added, "B"),
-                (DiffLineKind::Context, "c"),
+                (DiffKind::Context, "a"),
+                (DiffKind::Removed, "b"),
+                (DiffKind::Added, "B"),
+                (DiffKind::Context, "c"),
             ]
         );
     }
@@ -238,7 +211,7 @@ mod tests {
             ToolKind::Edit,
             vec![diff(&[("/w/a", false), ("/w/b", false)], Some(patch))],
         ));
-        let ToolCallBody::Diff { lines, .. } = body else {
+        let CallBody::Diff(lines) = body else {
             panic!("{body:?}");
         };
         let texts: Vec<&str> = lines.iter().map(|line| line.text.as_str()).collect();
@@ -270,7 +243,7 @@ mod tests {
         ));
         assert_eq!(
             body,
-            ToolCallBody::Output {
+            CallBody::Output {
                 lines: vec!["one".into(), "two".into()],
                 omitted: 0
             }
@@ -283,7 +256,7 @@ mod tests {
             ToolKind::Edit,
             vec![diff(&[("/w/a", false)], None)],
         ));
-        assert_eq!(body, ToolCallBody::Text("/w/a".into()));
+        assert_eq!(body, CallBody::Text("/w/a".into()));
     }
 
     #[test]
@@ -293,7 +266,7 @@ mod tests {
             ToolKind::Execute,
             vec![ToolContent::Text(output)],
         ));
-        let ToolCallBody::Output { lines, omitted } = body else {
+        let CallBody::Output { lines, omitted } = body else {
             panic!("{body:?}");
         };
         assert_eq!(omitted, 50);
@@ -307,14 +280,14 @@ mod tests {
             ToolKind::Search,
             vec![ToolContent::Text("3 matches".into())],
         ));
-        assert_eq!(one, ToolCallBody::Text("3 matches".into()));
+        assert_eq!(one, CallBody::Text("3 matches".into()));
         let more = build_tool_call_body(&finished(
             ToolKind::Other,
             vec![ToolContent::Text("a\nb".into())],
         ));
         assert_eq!(
             more,
-            ToolCallBody::Output {
+            CallBody::Output {
                 lines: vec!["a".into(), "b".into()],
                 omitted: 0
             }
@@ -324,7 +297,7 @@ mod tests {
     #[test]
     fn a_call_that_gives_nothing_shows_its_input_and_output() {
         let body = build_tool_call_body(&finished(ToolKind::Other, Vec::new()));
-        let ToolCallBody::Raw { lines, .. } = body else {
+        let CallBody::Output { lines, .. } = body else {
             panic!("{body:?}");
         };
         assert_eq!(lines[0], "tool");
@@ -346,7 +319,7 @@ mod tests {
         let views = build_tool_call_views(&items);
         assert_eq!(
             tool_call_body(&items, &views[0]),
-            Some(ToolCallBody::Output {
+            Some(CallBody::Output {
                 lines: vec!["first".into()],
                 omitted: 0
             })
