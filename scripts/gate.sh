@@ -12,13 +12,25 @@
 # the agent's steps; any other runs every step, as does a tree with no
 # change from `main` or no `main` to compare with.
 #
+# One gate runs at a time on a machine: before its first step it takes an
+# exclusive kernel lock (`flock`) on the repository's git common directory,
+# which every checkout and worktree shares, and holds it until it exits.
+# A gate that finds the lock held says so in one line and waits for it. The
+# directory is opened read-only, since a sandboxed session cannot write
+# there, and the kernel releases the lock however the holder dies. A
+# machine without the `flock` command (macOS) runs without the lock and
+# says so once. A run with no step to take (scope `none`) exits before
+# taking the lock.
+#
 # It checks the formatting and changes no file: run `cargo fmt` when the
 # first step fails.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 step() {
   echo "gate: $*"
-  "$@"
+  # The lock descriptor belongs to this shell alone: no step, and nothing
+  # a step leaves running, outlives the gate holding the lock.
+  "$@" 9<&-
 }
 
 # The files that differ from the merge-base with `main`, one per line.
@@ -60,6 +72,17 @@ echo "gate: scope $scope"
 if [[ $scope == none ]]; then
   echo "gate: clean"
   exit 0
+fi
+
+# One gate at a time, across every checkout of the repository (above).
+if command -v flock >/dev/null 2>&1; then
+  exec 9<"$(git rev-parse --git-common-dir)"
+  if ! flock -n 9; then
+    echo "gate: waiting for another gate"
+    flock 9
+  fi
+else
+  echo "gate: no flock on this machine; running without the gate lock"
 fi
 
 # Inside a Horizon sandboxed agent session the default nextest profile
