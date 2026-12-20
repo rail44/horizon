@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 use crate::decision::{Answer, Decisions, Question, Request};
 use crate::parts::{Set, Setting, SettingValue, Settings};
 use crate::record::{Folded, State};
+use crate::text::cut;
 
 const NAME: &str = "continuation";
 /// The note a continuation's message carries.
@@ -251,7 +252,7 @@ fn continuations(turn: &[Message]) -> usize {
 }
 
 fn question(model: &str, request: &str, reply: &str, calls: usize, so_far: usize) -> Request {
-    let head: String = request.chars().take(TEXT_LIMIT).collect();
+    let head = cut(request, TEXT_LIMIT).0;
     let count = reply.chars().count();
     let tail: String = reply
         .chars()

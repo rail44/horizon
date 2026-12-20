@@ -23,6 +23,7 @@ mod record;
 mod reports;
 mod skills;
 mod task;
+mod text;
 mod titles;
 mod tools;
 mod turn;

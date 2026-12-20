@@ -6,6 +6,7 @@ use super::super::Working;
 use super::super::input::{READ_LINE_CAP, READ_LINE_MAX, ReadFile, bounded};
 use super::super::output::{FileRead, Response, error};
 use super::safety::resolve_read_path;
+use crate::text::cut;
 
 /// The longest line shown whole.
 pub(crate) const MAX_LINE_LEN: usize = 2000;
@@ -117,8 +118,7 @@ fn render_lines(lines: &[&str], window: &Window) -> Rendered {
 /// One line as a read shows it: its number and text, and whether the text was
 /// cut at the line cap.
 fn numbered_line(line: &str, number: usize) -> (String, bool) {
-    let truncated = line.chars().count() > MAX_LINE_LEN;
-    let text: String = line.chars().take(MAX_LINE_LEN).collect();
+    let (text, truncated) = cut(line, MAX_LINE_LEN);
     let mut rendered = format!("{number:>6}\t{text}");
     if truncated {
         rendered.push_str(" …[line truncated]");

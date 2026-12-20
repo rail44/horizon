@@ -14,7 +14,8 @@ use reqwest::{Client, StatusCode, Url, redirect};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{cut, read_capped};
+use super::read_capped;
+use crate::text::cut;
 use crate::tools::input::WebSearch as Input;
 use crate::tools::output::{Response, SearchResult, WebSearch, error};
 

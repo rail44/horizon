@@ -12,6 +12,7 @@ use crate::keys::{Kept, KeyFile, Keys};
 use crate::parts::KeyTaken;
 use crate::provider::known::{self, Definition, Key};
 use crate::provider::setup::{DecisionEndpoint, Home};
+use crate::text::cut;
 
 /// The argument that runs it.
 pub const COMMAND: &str = "configure";
@@ -209,8 +210,8 @@ fn lines(home: &Home, keys: &Stored) -> Result<Vec<(String, Line)>, String> {
         };
         // (A line of the list is one line of the terminal.)
         let about = known.about.as_deref().map(|about| {
-            let cut: String = about.chars().take(ABOUT).collect();
-            let more = if cut.len() < about.len() { "…" } else { "" };
+            let (cut, truncated) = cut(about, ABOUT);
+            let more = if truncated { "…" } else { "" };
             format!(" — {cut}{more}")
         });
         let key = if unkeyed { " (no key stored)" } else { "" };

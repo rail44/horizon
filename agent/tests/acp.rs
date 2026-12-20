@@ -11,6 +11,10 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use fixtures::git;
+
+mod fixtures;
+
 /// The agent's process and what it says.
 struct Agent {
     child: Child,
@@ -1773,26 +1777,6 @@ fn the_tools_the_client_hands_are_offered_and_run_asking_for_those_that_change()
     );
     assert!(!first.contains("broken__"), "{first}");
     assert!(agent.end().success());
-}
-
-/// Runs git in `dir`, sent to `dir`'s repository whatever the test's
-/// environment says, and reading no configuration but the repository's
-/// own: the machine's global and system files are not a test's to read (a
-/// global `core.hooksPath` would run its hooks from every fixture commit).
-fn git(dir: &Path, args: &[&str]) {
-    let mut command = Command::new("git");
-    command.args(args).current_dir(dir);
-    for key in [
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-        "GIT_INDEX_FILE",
-        "GIT_COMMON_DIR",
-    ] {
-        command.env_remove(key);
-    }
-    command.env("GIT_CONFIG_NOSYSTEM", "1");
-    command.env("GIT_CONFIG_GLOBAL", "/dev/null");
-    assert!(command.status().unwrap().success(), "git {args:?}");
 }
 
 /// A repository with one commit in `dir`.

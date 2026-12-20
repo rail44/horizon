@@ -56,18 +56,28 @@ pub(crate) enum Checkout {
     None,
 }
 
+/// The nearest `.git` from `dir` upwards, if there is one.
+pub(crate) fn dot_git(dir: &Path) -> Option<PathBuf> {
+    (dir.ancestors())
+        .map(|ancestor| ancestor.join(".git"))
+        .find(|dot_git| dot_git.exists())
+}
+
+/// `path` as `base` gives it: itself when absolute, else joined below `base`.
+fn from_base(base: &Path, path: &Path) -> PathBuf {
+    match path.is_absolute() {
+        true => path.to_path_buf(),
+        false => base.join(path),
+    }
+}
+
 /// The checkout `dir` is in: the first `.git` found from it upwards.
 pub(crate) fn checkout(dir: &Path) -> Checkout {
-    for ancestor in dir.ancestors() {
-        let dot_git = ancestor.join(".git");
-        if dot_git.is_dir() {
-            return Checkout::Primary;
-        }
-        if dot_git.is_file() {
-            return Checkout::Linked;
-        }
+    match dot_git(dir) {
+        Some(dot_git) if dot_git.is_dir() => Checkout::Primary,
+        Some(dot_git) if dot_git.is_file() => Checkout::Linked,
+        _ => Checkout::None,
     }
-    Checkout::None
 }
 
 /// Where git keeps a checkout's metadata.
@@ -83,18 +93,15 @@ pub(crate) enum GitDirs {
 /// The git directories of the checkout `dir` is in; `None` outside a
 /// repository, or for a `.git` file that does not read.
 pub(crate) fn git_dirs(dir: &Path) -> Option<GitDirs> {
-    let dot_git = (dir.ancestors())
-        .map(|ancestor| ancestor.join(".git"))
-        .find(|dot_git| dot_git.exists())?;
+    let dot_git = dot_git(dir)?;
     if dot_git.is_dir() {
         return Some(GitDirs::Primary { dot_git });
     }
     let text = std::fs::read_to_string(&dot_git).ok()?;
-    let gitdir = PathBuf::from(text.trim().strip_prefix("gitdir:")?.trim());
-    let gitdir = match gitdir.is_absolute() {
-        true => gitdir,
-        false => dot_git.parent()?.join(gitdir),
-    };
+    let gitdir = from_base(
+        dot_git.parent()?,
+        Path::new(text.trim().strip_prefix("gitdir:")?.trim()),
+    );
     let common = match std::fs::read_to_string(gitdir.join("commondir")) {
         Ok(relative) => gitdir.join(relative.trim()),
         Err(_) => gitdir,
@@ -261,14 +268,14 @@ pub(crate) fn resume(entered: &Entered, started_in: &Path) -> Resumed {
         return elsewhere("the repository of the worktree is gone".to_string());
     };
     let branch_ref = format!("refs/heads/{}", entered.branch);
-    match git_status(toplevel, &["show-ref", "--verify", "--quiet", &branch_ref]) {
+    match git_status(&toplevel, &["show-ref", "--verify", "--quiet", &branch_ref]) {
         Ok(true) => {}
         Ok(false) => return elsewhere(format!("the branch `{}` is gone", entered.branch)),
         Err(why) => return elsewhere(why),
     }
-    let _ = exclude(toplevel);
+    let _ = exclude(&toplevel);
     let path = entered.worktree.to_string_lossy();
-    if let Err(why) = git(toplevel, &["worktree", "add", &path, &entered.branch]) {
+    if let Err(why) = git(&toplevel, &["worktree", "add", &path, &entered.branch]) {
         return elsewhere(format!("the worktree could not be made again: {why}"));
     }
     // A session below the top level goes on in the same directory of the
@@ -426,18 +433,23 @@ pub(crate) fn remove_if_clean(entered: &Entered) -> Result<Cleanup, String> {
         toplevel(worktree).ok_or_else(|| "the repository of the worktree is gone".to_string())?;
     let head = git(worktree, &["rev-parse", "HEAD"])?;
     let path = worktree.to_string_lossy();
-    git(toplevel, &["worktree", "remove", &path])?;
+    git(&toplevel, &["worktree", "remove", &path])?;
     if head != entered.base {
         return Ok(Cleanup::WorktreeOnly);
     }
-    git(toplevel, &["branch", "-D", &entered.branch])?;
+    git(&toplevel, &["branch", "-D", &entered.branch])?;
     Ok(Cleanup::WorktreeAndBranch)
 }
 
 /// The top level of the repository `dir` is in: the nearest directory from
 /// `dir` upwards whose `.git` is a directory.
-fn toplevel(dir: &Path) -> Option<&Path> {
-    (dir.ancestors()).find(|ancestor| ancestor.join(".git").is_dir())
+fn toplevel(dir: &Path) -> Option<PathBuf> {
+    let dot_git = dot_git(dir)?;
+    let top = dot_git.parent()?;
+    match dot_git.is_dir() {
+        true => Some(top.to_path_buf()),
+        false => top.parent().and_then(toplevel),
+    }
 }
 
 /// `root`'s path below `from`, placed under `to`, when `root` is below
@@ -457,12 +469,8 @@ fn exclude(toplevel: &Path) -> Result<(), String> {
     if ignored {
         return Ok(());
     }
-    let excludes = PathBuf::from(git(toplevel, &["rev-parse", "--git-path", "info/exclude"])?);
-    let excludes = if excludes.is_absolute() {
-        excludes
-    } else {
-        toplevel.join(excludes)
-    };
+    let listed = PathBuf::from(git(toplevel, &["rev-parse", "--git-path", "info/exclude"])?);
+    let excludes = from_base(toplevel, &listed);
     if let Some(dir) = excludes.parent() {
         std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
     }

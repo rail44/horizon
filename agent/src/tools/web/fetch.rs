@@ -10,8 +10,9 @@ use reqwest::header::{
 };
 use reqwest::{Client, StatusCode, Url, redirect};
 
+use super::read_capped;
 use super::ssrf::{SafeResolver, remote_addr_is_safe, validate_url};
-use super::{cut, read_capped};
+use crate::text::cut;
 use crate::tools::Working;
 use crate::tools::input::WebFetch as Input;
 use crate::tools::output::{Response, WebFetch, error};

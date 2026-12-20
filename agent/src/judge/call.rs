@@ -13,6 +13,7 @@ use rmcp::model::Role;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::text::cut;
 use crate::tools::Reach;
 use crate::tools::worktree::{self, Checkout};
 
@@ -260,10 +261,10 @@ fn newest<T>(mut calls: Vec<T>) -> Vec<T> {
 /// their JSON text.
 fn capped(arguments: Value) -> Value {
     let text = arguments.to_string();
-    if text.chars().count() <= ARGUMENTS_BUDGET {
+    let (start, cut) = cut(&text, ARGUMENTS_BUDGET);
+    if !cut {
         return arguments;
     }
-    let start: String = text.chars().take(ARGUMENTS_BUDGET).collect();
     Value::String(format!("{start}…"))
 }
 

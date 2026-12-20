@@ -1,9 +1,13 @@
+#[path = "../../tests/fixtures/mod.rs"]
+mod fixtures;
+
 use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use super::*;
+use fixtures::git;
 
 fn place() -> (tempfile::TempDir, Working) {
     let dir = tempfile::tempdir().unwrap();
@@ -323,26 +327,6 @@ fn a_session_reaches_its_granted_hosts_and_those_a_person_let_it() {
 /// `bash`'s input for `command`.
 fn bash_input(command: &str) -> input::Bash {
     serde_json::from_value(json!({ "command": command })).unwrap()
-}
-
-/// Runs git in `dir`, sent to `dir`'s repository whatever the test's
-/// environment says, and reading no configuration but the repository's
-/// own: the machine's global and system files are not a test's to read (a
-/// global `core.hooksPath` would run its hooks from every fixture commit).
-fn git(dir: &std::path::Path, args: &[&str]) {
-    let mut command = std::process::Command::new("git");
-    command.args(args).current_dir(dir);
-    for key in [
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-        "GIT_INDEX_FILE",
-        "GIT_COMMON_DIR",
-    ] {
-        command.env_remove(key);
-    }
-    command.env("GIT_CONFIG_NOSYSTEM", "1");
-    command.env("GIT_CONFIG_GLOBAL", "/dev/null");
-    assert!(command.status().unwrap().success(), "git {args:?}");
 }
 
 /// A repository with one commit in `dir`.

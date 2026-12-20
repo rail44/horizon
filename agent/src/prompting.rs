@@ -49,10 +49,10 @@ impl Prompting {
 /// `root` and the directories above it up to its repository's top level,
 /// nearest first; `root` alone outside a repository.
 pub(crate) fn levels(root: &Path) -> Vec<PathBuf> {
-    let top = (root.ancestors()).find(|dir| dir.join(".git").exists());
+    let top = worktree::dot_git(root).and_then(|dot_git| dot_git.parent().map(Path::to_path_buf));
     match top {
         Some(top) => (root.ancestors())
-            .take_while(|dir| dir.starts_with(top))
+            .take_while(|dir| dir.starts_with(&top))
             .map(Path::to_path_buf)
             .collect(),
         None => vec![root.to_path_buf()],

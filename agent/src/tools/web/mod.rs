@@ -32,14 +32,6 @@ pub(crate) fn host_of(url: &str) -> Result<String, String> {
     ssrf::validate_url(&url)
 }
 
-/// At most `limit` characters of `text`, and whether it was cut.
-fn cut(text: &str, limit: usize) -> (String, bool) {
-    match text.char_indices().nth(limit) {
-        Some((at, _)) => (text[..at].to_string(), true),
-        None => (text.to_string(), false),
-    }
-}
-
 /// A response's body, refused past `limit` bytes.
 async fn read_capped(
     response: &mut reqwest::Response,

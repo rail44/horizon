@@ -30,6 +30,7 @@ use serde_json::Value;
 use std::sync::Arc;
 
 use crate::prompting::Prompting;
+use crate::text::cut;
 use crate::tools::HasPlace;
 
 /// The name of the system prompt's section listing the skills.
@@ -345,14 +346,10 @@ pub(crate) fn section(
                   `load_skill(\"<skill>/<path>\")`; run its scripts from the directory given.";
     let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let line = |skill: &SourceEntry, cap: usize| {
-        let description: String = skill.description.trim().chars().take(cap).collect();
-        let cut = if description.chars().count() < skill.description.trim().chars().count() {
-            "…"
-        } else {
-            ""
-        };
+        let (description, cut) = cut(skill.description.trim(), cap);
+        let more = if cut { "…" } else { "" };
         let dir = directory(skill, &root);
-        format!("\n- {}: {description}{cut} ({dir})", skill.name)
+        format!("\n- {}: {description}{more} ({dir})", skill.name)
     };
     let size = |lines: &[String]| header.len() + lines.iter().map(String::len).sum::<usize>();
     let longest = (skills.iter())

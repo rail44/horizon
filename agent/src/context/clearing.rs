@@ -22,6 +22,7 @@ use super::{
     CHARS_PER_TOKEN, CLEARING_FLOOR, CLEARING_RESERVE, CLEARING_TAIL, Chars, message_chars,
     response_chars,
 };
+use crate::text::cut;
 
 const NAME: &str = "clearing";
 /// The note a message sent in place of a cleared one carries.
@@ -194,8 +195,8 @@ fn key_argument(arguments: &Value) -> Option<String> {
         .iter()
         .find_map(|key| {
             let value = arguments.get(key)?.as_str()?;
-            let cut: String = value.chars().take(120).collect();
-            let more = if cut.len() < value.len() { "…" } else { "" };
+            let (cut, truncated) = cut(value, 120);
+            let more = if truncated { "…" } else { "" };
             Some(format!("{key}=\"{cut}{more}\""))
         })
 }

@@ -18,6 +18,7 @@ use rmcp::model::Role;
 use crate::parts::{Part, Show, Shown};
 use crate::provider::Model;
 use crate::record::{Folded, Record, State, fold};
+use crate::text::cut;
 
 /// The name a title is kept under in the record.
 const PART: &str = "title";
@@ -84,7 +85,7 @@ as they are written. Name the request; do not answer it or carry it out.";
 /// The title `model` gives a session whose first request is `request`;
 /// `None` when it gives none in time.
 pub(crate) async fn title(model: &Model, request: &str) -> Option<String> {
-    let request: String = request.chars().take(MAX_INPUT).collect();
+    let request = cut(request, MAX_INPUT).0;
     let asked = [Message::user().with_text(format!("<request>\n{request}\n</request>"))];
     let answer = model.provider.complete(&model.config, SYSTEM, &asked, &[]);
     let (answer, _) = tokio::time::timeout(TIMEOUT, answer).await.ok()?.ok()?;
@@ -108,7 +109,7 @@ fn cleaned(answer: &str) -> Option<String> {
         }
         line = trimmed;
     }
-    let title: String = line.chars().take(MAX_TITLE).collect();
+    let title = cut(line, MAX_TITLE).0;
     (!title.is_empty()).then_some(title)
 }
 

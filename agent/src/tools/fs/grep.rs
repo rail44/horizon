@@ -12,6 +12,7 @@ use super::super::output::{Location, Matches, Response, error};
 use super::super::place::Place;
 use super::safety::resolve_read_path;
 use super::traverse;
+use crate::text::cut;
 
 const MAX_OUTPUT_CHARS: usize = 50_000;
 /// The longest line a match shows whole.
@@ -31,11 +32,12 @@ struct Results {
 }
 
 fn location(path: &Path, line_number: usize, line: &str) -> Location {
+    let (line, line_truncated) = cut(line, MAX_LINE_CHARS);
     Location {
         path: path.display().to_string(),
         line_number,
-        line: line.chars().take(MAX_LINE_CHARS).collect(),
-        line_truncated: line.chars().count() > MAX_LINE_CHARS,
+        line,
+        line_truncated,
     }
 }
 
