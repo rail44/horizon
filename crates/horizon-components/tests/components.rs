@@ -255,6 +255,23 @@ fn a_select_opens_its_options_and_one_is_chosen_by_click_or_key() {
 }
 
 #[test]
+fn a_select_with_no_options_takes_the_arrows_and_end_without_underflow() {
+    let (chosen, _) = signal(0usize);
+    let app = open(|| {
+        Select {
+            options: Vec::<String>::new().into(),
+            chosen,
+            on_change: Callback::new(|_| {}),
+        }
+        .view()
+    });
+    click(&app, all(&app, "trigger")[0], 0.5, 0.5);
+    named(&app, NamedKey::ArrowDown);
+    named(&app, NamedKey::End);
+    assert!(all(&app, "option").is_empty());
+}
+
+#[test]
 fn a_menu_button_opens_its_items_and_one_is_done_by_click_or_key() {
     let heard = Rc::new(RefCell::new(Vec::new()));
     let log = heard.clone();

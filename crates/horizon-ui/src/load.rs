@@ -106,9 +106,4 @@ impl<T: 'static> Resource<T> {
     pub fn refetch(&self) {
         self.ask.update(|asked| *asked += 1);
     }
-
-    /// What was read last, as an accessor (`Option<T>`).
-    pub fn value(&self) -> Accessor<Option<T>> {
-        self.value
-    }
 }

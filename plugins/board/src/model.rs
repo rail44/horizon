@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use horizon_board::{Item, Position, tree_order};
+use horizon_board::{Item, Position, sorted_by_rank, tree_order};
 
 use super::chrome;
 pub use super::measure::{display_width, rendered_lines};
@@ -326,11 +326,7 @@ pub fn step_post(posts: usize, cursor: Option<usize>, forward: bool) -> Option<u
 /// parent, whatever the display currently hides.
 pub fn sibling_move(items: &[Item], id: u64, up: bool) -> Option<Position> {
     let item = items.iter().find(|item| item.id == id)?;
-    let mut siblings: Vec<_> = items
-        .iter()
-        .filter(|other| other.parent == item.parent)
-        .collect();
-    siblings.sort_by(|a, b| a.rank.cmp(&b.rank).then(a.id.cmp(&b.id)));
+    let siblings = sorted_by_rank(items.iter().filter(|other| other.parent == item.parent));
     let index = siblings.iter().position(|item| item.id == id)?;
     if up {
         Some(Position::Before(siblings.get(index.checked_sub(1)?)?.id))
@@ -370,11 +366,7 @@ pub fn drop_position_from_half(
     if dragged.parent != target.parent {
         return None;
     }
-    let mut siblings: Vec<_> = items
-        .iter()
-        .filter(|item| item.parent == dragged.parent)
-        .collect();
-    siblings.sort_by(|a, b| a.rank.cmp(&b.rank).then(a.id.cmp(&b.id)));
+    let siblings = sorted_by_rank(items.iter().filter(|item| item.parent == dragged.parent));
     let di = siblings.iter().position(|i| i.id == dragged_id)?;
     let ti = siblings.iter().position(|i| i.id == target_id)?;
     match half {

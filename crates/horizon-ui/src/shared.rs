@@ -201,6 +201,20 @@ pub(crate) fn fresh_id() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
+/// Registers `work` in `kept` under a fresh id, to be retired with what it
+/// was made under when that is gone.
+pub(crate) fn keep<W>(kept: &RefCell<Vec<(u64, W)>>, work: W) {
+    let id = fresh_id();
+    kept.borrow_mut().push((id, work));
+    if reactive_graph::owner::Owner::current().is_some() {
+        reactive_graph::owner::on_cleanup(move || {
+            if let Some(shared) = current() {
+                shared.retired.borrow_mut().insert(id);
+            }
+        });
+    }
+}
+
 /// The app on this thread, noted as written to: where either way of
 /// changing the document starts.
 fn writing() -> Rc<Shared> {

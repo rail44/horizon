@@ -56,12 +56,6 @@ impl Command {
         self.declared.description = description.to_string();
         self
     }
-
-    /// It ends or takes away something.
-    pub fn destructive(mut self) -> Self {
-        self.declared.destructive = true;
-        self
-    }
 }
 
 /// A command as an element's attribute says it.

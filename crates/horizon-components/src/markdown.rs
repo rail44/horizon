@@ -285,7 +285,7 @@ fn draw(
     highlights: &[Highlight],
     links: Option<Links>,
 ) -> El {
-    let bare_urls = links.map(|links| links.open);
+    let bare_urls = links.is_some();
     let options = horizon_markdown::options();
     let body = el("div").class(styles::BODY);
     if headings == Headings::AsText {
@@ -302,8 +302,7 @@ fn draw(
         in_head: false,
         column: 0,
         on_link,
-        bare_urls,
-        urls: if bare_urls.is_some() {
+        urls: if bare_urls {
             bare_url_ranges(source, options)
         } else {
             Vec::new()
@@ -311,13 +310,12 @@ fn draw(
         next_url: 0,
         url: None,
         in_link: false,
-        on_target: links.map(|links| links.target),
         links,
         link: None,
     };
     let events = Parser::new_ext(source, options).into_offset_iter();
     let event = |(value, range)| drawing.event(value, range);
-    if bare_urls.is_some() {
+    if bare_urls {
         TextMergeWithOffset::new(events).for_each(event);
     } else {
         events.for_each(event);
@@ -350,8 +348,6 @@ struct Drawing<'a> {
     column: usize,
     /// What a link tells, where a link tells anything.
     on_link: Option<Callback<String>>,
-    /// What a URL written out in the text tells, where URLs are links.
-    bare_urls: Option<Callback<String>>,
     /// The URLs written out in the source, in order, and the one after the
     /// last drawn.
     urls: Vec<Range<usize>>,
@@ -359,8 +355,6 @@ struct Drawing<'a> {
     /// The URL being drawn: Markdown's syntax may part it over events.
     url: Option<OpenUrl>,
     in_link: bool,
-    /// What is told of the target the pointer is on.
-    on_target: Option<Callback<Option<String>>>,
     /// What the links and the images are, where URLs are links.
     links: Option<Links>,
     /// The explicit link being drawn: its target, and its text so far.
@@ -611,7 +605,8 @@ impl Drawing<'_> {
                 }
                 // A link whose text is not where it goes tells where, while
                 // the pointer is on it.
-                if let (Some((target, text)), Some(on_target)) = (self.link.take(), self.on_target)
+                if let (Some((target, text)), Some(on_target)) =
+                    (self.link.take(), self.links.map(|links| links.target))
                     && text.trim() != target
                     && self.opened(&target)
                 {
@@ -686,7 +681,7 @@ impl Drawing<'_> {
         let Some(url) = self.url.take() else {
             return;
         };
-        if let Some(on_link) = self.bare_urls {
+        if let Some(on_link) = self.links.map(|links| links.open) {
             self.finish_url(url, on_link);
         }
     }
@@ -704,7 +699,7 @@ impl Drawing<'_> {
     /// `value`, the text of the source's `range`, into `into`: the URLs
     /// written out in it links.
     fn text_with_urls(&mut self, into: El, value: &str, range: Range<usize>) {
-        let Some(on_link) = self.bare_urls else {
+        let Some(on_link) = self.links.map(|links| links.open) else {
             self.text(into, value, range);
             return;
         };
@@ -775,7 +770,7 @@ impl Drawing<'_> {
     /// `value`, text of the source's `range` in code, into `into`: its
     /// URLs links too, where URLs are links.
     fn code_text(&self, into: El, value: &str, range: Range<usize>) {
-        match self.bare_urls {
+        match self.links.map(|links| links.open) {
             Some(on_link) if !self.in_link => {
                 linkify_text(into, value, on_link);
             }

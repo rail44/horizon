@@ -60,15 +60,7 @@ fn run_kept<W>(shared: &Shared, kept: &RefCell<Vec<(u64, W)>>, mut run: impl FnM
 /// that is not this thread's (a plugin's) has its effects run at the
 /// same times.
 pub fn each_effects(work: impl FnMut() + 'static) {
-    let id = crate::shared::fresh_id();
-    shared().effects.borrow_mut().push((id, Box::new(work)));
-    if reactive_graph::owner::Owner::current().is_some() {
-        reactive_graph::owner::on_cleanup(move || {
-            if let Some(shared) = current() {
-                shared.retired.borrow_mut().insert(id);
-            }
-        });
-    }
+    crate::shared::keep(&shared().effects, Box::new(work));
 }
 
 /// From [`each_layout`](crate::each_layout) work: what it wrote changes

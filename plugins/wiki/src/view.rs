@@ -40,7 +40,9 @@ use horizon_ui::{
 use horizon_ui::{effect, memo, untrack};
 
 use horizon_components::markdown::{self, Headings, Highlight};
-use horizon_components::{Button, ButtonSize, Chip, Notice, NoticeTone, Press, Tone, scroll_keys};
+use horizon_components::{
+    BackButton, Button, ButtonSize, Notice, NoticeTone, Press, back_keys, field_chips, scroll_keys,
+};
 use horizon_ui::keys::Key;
 use horizon_wiki::view_model::{PlacedThread, WikiPage};
 
@@ -56,7 +58,6 @@ const NO_PAGE: &str = "No wiki page";
 const LOADING: &str = "Loading";
 const ORPHANS: &str = "No longer in the page";
 const COMMENT_ON: &str = "Comment on";
-const BACK: &str = "Back";
 const COMMENT: &str = "Comment";
 const TO_DIALOG: &str = "Comments in a dialog";
 const TO_MARGIN: &str = "Comments in the margin";
@@ -293,11 +294,8 @@ fn header(state: State, can_go_back: Accessor<bool>) -> El {
         .when(
             move || can_go_back.get(),
             move || {
-                Button {
-                    label: BACK.into(),
-                    size: ButtonSize::Small,
-                    on_press: Some(Callback::new(move |()| state.back())),
-                    ..Default::default()
+                BackButton {
+                    on_press: Callback::new(move |()| state.back()),
                 }
                 .class(styles::BACK)
             },
@@ -332,30 +330,23 @@ fn header(state: State, can_go_back: Accessor<bool>) -> El {
                 el("div").class(styles::HEADING).text(title)
             }),
         )
-        .children(
-            Accessor::from(move || {
-                let page = state.page.get();
-                let fields: Vec<(String, String)> = page
-                    .iter()
-                    .flat_map(|page| page.document.fields.clone())
-                    .filter(|(key, _)| key != "id")
-                    .collect();
-                (!fields.is_empty())
-                    .then_some(fields)
-                    .into_iter()
-                    .collect::<Vec<_>>()
-            })
-            .map_keyed(|item| {
-                let fields = &item.get();
-                let row = el("div").class(styles::FIELDS);
-                for (key, value) in fields {
-                    row.child(Chip {
-                        tone: Tone::Muted.into(),
-                        text: format!("{key} {value}").into(),
-                    });
-                }
-                row
-            }),
+        .when(
+            move || {
+                state
+                    .page
+                    .get()
+                    .is_some_and(|page| page.document.fields.iter().any(|(key, _)| key != "id"))
+            },
+            move || {
+                field_chips(Accessor::from(move || {
+                    let page = state.page.get();
+                    page.iter()
+                        .flat_map(|page| page.document.fields.clone())
+                        .filter(|(key, _)| key != "id")
+                        .collect()
+                }))
+                .class(styles::FIELDS)
+            },
         )
 }
 
@@ -451,12 +442,7 @@ fn keys(state: State, scroll: El, size: Accessor<Option<(f64, f64)>>) -> Vec<Key
             .bind("p", next_thread(state, false)),
     ];
     keys.extend(scroll_keys(scroll, size));
-    keys.push(
-        Key::group("h", "back")
-            .bind("h", move || state.back())
-            .bind("backspace", move || state.back())
-            .bind("left", move || state.back()),
-    );
+    keys.push(back_keys(move || state.back()));
     keys
 }
 

@@ -2,9 +2,8 @@
 //! its track, or from the keyboard.
 
 use horizon_ui::Accessor;
-use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::keys::Key;
-use horizon_ui::{Callback, Component, El, dispatched, el, prevent_default};
+use horizon_ui::{Callback, Component, El, dispatched, el};
 
 use super::Drag;
 
@@ -81,20 +80,9 @@ impl Component for Slider {
         let percent = move || format!("{}%", range.share(value.get()) * 100.);
         let slider = el("div");
         let drag = Drag::on(slider);
-        slider
+        let slider = slider
             .class(styles::SLIDER)
             .attr("tabindex", "0")
-            .on("pointerdown", move |event| {
-                let DomEventData::PointerDown(pointer) = &event.data else {
-                    return;
-                };
-                toward(pointer.page_x());
-                drag.begin(move |x, _| toward(x));
-                // Not the start of a selection in the text around it, which
-                // keeps the focus where it was too: the press gives it the keys.
-                prevent_default();
-                slider.focus();
-            })
             // An arrow is a step, and ten with Shift; Page Up and Down are
             // ten; Home and End are the ends.
             .keys({
@@ -122,6 +110,8 @@ impl Component for Slider {
                 track
                     .child(el("div").class(styles::RANGE).style("width", percent))
                     .child(el("div").class(styles::THUMB).style("left", percent)),
-            )
+            );
+        drag.press(move |x, _| toward(x));
+        slider
     }
 }

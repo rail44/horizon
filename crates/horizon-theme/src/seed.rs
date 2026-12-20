@@ -78,6 +78,16 @@ impl HueSlot {
             .into_iter()
             .find(|slot| slot.config_key() == value)
     }
+
+    /// Where this slot is in [`HueSlot::ALL`].
+    pub fn index(self) -> usize {
+        HueSlot::ALL.iter().position(|s| *s == self).unwrap()
+    }
+
+    /// The slot at a place in [`HueSlot::ALL`], if there is one there.
+    pub fn at(index: usize) -> Option<HueSlot> {
+        HueSlot::ALL.get(index).copied()
+    }
 }
 
 /// `accent`'s value: either a reference to one of the six [`HueSlot`]s, or
@@ -116,11 +126,11 @@ pub struct Seed {
 
 impl Seed {
     pub fn hue(&self, slot: HueSlot) -> u32 {
-        self.hues[HueSlot::ALL.iter().position(|s| *s == slot).unwrap()]
+        self.hues[slot.index()]
     }
 
     pub fn with_hue(mut self, slot: HueSlot, value: u32) -> Self {
-        let index = HueSlot::ALL.iter().position(|s| *s == slot).unwrap();
+        let index = slot.index();
         self.hues[index] = value;
         self
     }

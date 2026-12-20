@@ -79,7 +79,7 @@ impl Component for Select {
         root.keys(vec![
             Key::group("↑/↓", "choose")
                 .bind("down", move || match is_open() {
-                    true => set_active.set((at() + 1).min(count() - 1)),
+                    true => set_active.set((at() + 1).min(count().saturating_sub(1))),
                     false => opens(),
                 })
                 .bind_when("up", move || {
@@ -101,7 +101,7 @@ impl Component for Select {
                 })
                 .bind_when("end", move || {
                     is_open() && {
-                        set_active.set(count() - 1);
+                        set_active.set(count().saturating_sub(1));
                         true
                     }
                 })

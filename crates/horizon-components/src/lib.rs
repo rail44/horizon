@@ -26,7 +26,7 @@ use std::rc::Rc;
 
 use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::keys::Key;
-use horizon_ui::{Accessor, El, capture_pointer, effect};
+use horizon_ui::{Accessor, Callback, Component, El, capture_pointer, effect, el, prevent_default};
 
 mod alert;
 mod button;
@@ -126,6 +126,52 @@ pub fn scroll_keys(scroll: El, size: Accessor<Option<(f64, f64)>>) -> Vec<Key> {
     ]
 }
 
+/// The keys back out of a document: h, Backspace and Left all run `back`.
+pub fn back_keys(back: impl Fn() + 'static) -> Key {
+    let back: Rc<dyn Fn()> = Rc::new(back);
+    Key::group("h", "back")
+        .bind("h", {
+            let back = back.clone();
+            move || back()
+        })
+        .bind("backspace", {
+            let back = back.clone();
+            move || back()
+        })
+        .bind("left", move || back())
+}
+
+/// The way back out of a document: a small button saying `Back`.
+pub struct BackButton {
+    /// Told of a press.
+    pub on_press: Callback<()>,
+}
+
+impl Component for BackButton {
+    fn view(self) -> El {
+        Button {
+            label: "Back".into(),
+            size: ButtonSize::Small,
+            on_press: Some(self.on_press),
+            ..Default::default()
+        }
+        .view()
+    }
+}
+
+/// A document's front-matter fields, each as a muted chip saying
+/// `key value`.
+pub fn field_chips(fields: Accessor<Vec<(String, String)>>) -> El {
+    el("div").children(fields.map_keyed(|item| {
+        let (key, value) = &item.get();
+        Chip {
+            tone: Tone::Muted.into(),
+            text: format!("{key} {value}").into(),
+        }
+        .view()
+    }))
+}
+
 /// What follows the pointer while a button pressed on an element is held:
 /// a thumb being dragged, text being selected. The press captures the
 /// pointer for the element (`capture_pointer`), so the moves that follow
@@ -162,6 +208,24 @@ impl Drag {
                 ended(pointer.page_x(), pointer.page_y());
             });
         Self { element, held }
+    }
+
+    /// A press on the element begins a drag: `moved` hears where the
+    /// pointer is, on the page, from the press until the button comes up.
+    /// The press keeps the focus where it was and gives the element the
+    /// keys.
+    pub fn press(&self, moved: impl Fn(f32, f32) + Clone + 'static) {
+        let drag = self.clone();
+        let element = self.element;
+        element.on("pointerdown", move |event| {
+            let DomEventData::PointerDown(pointer) = &event.data else {
+                return;
+            };
+            moved(pointer.page_x(), pointer.page_y());
+            drag.begin(moved.clone());
+            prevent_default();
+            element.focus();
+        });
     }
 
     /// From the element's press: `moved` hears where the pointer is, on

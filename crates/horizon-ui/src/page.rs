@@ -3,10 +3,9 @@
 
 use blitz_dom::BaseDocument;
 use blitz_traits::node_id::NodeId;
-use reactive_graph::owner::{Owner, on_cleanup};
 
 use crate::el::El;
-use crate::shared::{current, fresh_id, inside, shared};
+use crate::shared::{inside, keep, shared};
 
 /// A box on the page, in CSS pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -259,15 +258,7 @@ pub fn each_layout(mut work: impl FnMut(&Page) + 'static) {
 
 /// [`each_layout`] with the document itself, for the layer's own parts.
 pub(crate) fn each_layout_raw(work: impl FnMut(&mut BaseDocument) + 'static) {
-    let id = fresh_id();
-    shared().laid_out.borrow_mut().push((id, Box::new(work)));
-    if Owner::current().is_some() {
-        on_cleanup(move || {
-            if let Some(shared) = current() {
-                shared.retired.borrow_mut().insert(id);
-            }
-        });
-    }
+    keep(&shared().laid_out, Box::new(work));
 }
 
 /// Asks `work`'s questions of the page as soon as the event being handled

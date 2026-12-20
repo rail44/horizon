@@ -14,7 +14,7 @@ use horizon_ui::blitz_traits::events::DomEventData;
 use horizon_ui::keys::Key;
 use horizon_ui::signal;
 use horizon_ui::{Accessor, Setter};
-use horizon_ui::{Callback, Component, El, dispatched, el, prevent_default};
+use horizon_ui::{Callback, Component, El, dispatched, el};
 
 use super::{Drag, when_keys_leave};
 
@@ -243,30 +243,22 @@ fn area(shared: Shared, opened: Option<Opened>) -> El {
         });
     };
     let area_drag = Drag::on(area);
-    area.style("background", move || {
-        hex(from_hsv((shared.held.get().0, 1., 1.)))
-    })
-    .child(el("div").class(styles::WHITE))
-    .child(el("div").class(styles::BLACK))
-    .child(
-        el("div")
-            .class(styles::KNOB)
-            .style("left", move || format!("{}%", shared.held.get().1 * 100.))
-            .style("top", move || {
-                format!("{}%", (1. - shared.held.get().2) * 100.)
-            }),
-    )
-    .on("pointerdown", move |event| {
-        let DomEventData::PointerDown(pointer) = &event.data else {
-            return;
-        };
-        on_area(pointer.page_x(), pointer.page_y());
-        area_drag.begin(on_area);
-        // Keeps the focus where it was too: the press
-        // gives the area the keys.
-        prevent_default();
-        area.focus();
-    })
+    let area = area
+        .style("background", move || {
+            hex(from_hsv((shared.held.get().0, 1., 1.)))
+        })
+        .child(el("div").class(styles::WHITE))
+        .child(el("div").class(styles::BLACK))
+        .child(
+            el("div")
+                .class(styles::KNOB)
+                .style("left", move || format!("{}%", shared.held.get().1 * 100.))
+                .style("top", move || {
+                    format!("{}%", (1. - shared.held.get().2) * 100.)
+                }),
+        );
+    area_drag.press(on_area);
+    area
 }
 
 /// Builds the bar of the hues, with the knob at the held hue; a press or a
@@ -293,20 +285,13 @@ fn hue_bar(shared: Shared) -> El {
         });
     };
     let bar_drag = Drag::on(bar);
-    bar.child(
+    let bar = bar.child(
         el("div")
             .class(styles::KNOB)
             .style("left", move || format!("{}%", shared.held.get().0 / 3.6)),
-    )
-    .on("pointerdown", move |event| {
-        let DomEventData::PointerDown(pointer) = &event.data else {
-            return;
-        };
-        on_bar(pointer.page_x());
-        bar_drag.begin(move |x, _| on_bar(x));
-        prevent_default();
-        bar.focus();
-    })
+    );
+    bar_drag.press(move |x, _| on_bar(x));
+    bar
 }
 
 /// Builds the field for the color written out, with the color's swatch

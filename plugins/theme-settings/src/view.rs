@@ -64,27 +64,13 @@ type Swatches = (&'static str, Vec<Vec<(&'static str, u32)>>);
 /// A change of the seed: what every control calls.
 type Change = Rc<dyn Fn(&dyn Fn(&mut Seed))>;
 
-/// Where a hue slot is among the accent's choices.
-fn slot_choice(slot: HueSlot) -> usize {
-    HueSlot::ALL
-        .iter()
-        .position(|other| *other == slot)
-        .unwrap_or(0)
-}
-
-/// The hue slot at one of the accent's choices, or the last where the
-/// choice is past them.
-fn slot_at(choice: usize) -> HueSlot {
-    HueSlot::ALL[choice.min(HueSlot::ALL.len() - 1)]
-}
-
 /// A seed as the boundary carries it.
 fn carried(seed: &Seed) -> host::Seed {
     host::Seed {
         surface_base: seed.surface_base,
         hues: seed.hues.to_vec(),
         accent: match seed.accent {
-            AccentValue::Slot(slot) => host::Accent::Hue(slot_choice(slot) as u8),
+            AccentValue::Slot(slot) => host::Accent::Hue(slot.index() as u8),
             AccentValue::Hex(color) => host::Accent::Color(color),
         },
         text_contrast: seed.text_contrast,
@@ -102,7 +88,9 @@ fn current() -> Seed {
         surface_base: carried.surface_base,
         hues,
         accent: match carried.accent {
-            host::Accent::Hue(place) => AccentValue::Slot(slot_at(place as usize)),
+            host::Accent::Hue(place) => AccentValue::Slot(
+                HueSlot::at(place as usize).unwrap_or(HueSlot::ALL[HueSlot::ALL.len() - 1]),
+            ),
             host::Accent::Color(color) => AccentValue::Hex(color),
         },
         text_contrast: Seed::clamp_contrast(carried.text_contrast),
@@ -350,7 +338,7 @@ fn accent_choice(shared: Shared) -> El {
     let seed = shared.seed;
     let change = shared.change;
     let chosen = Accessor::from(move || match seed.get().accent {
-        AccentValue::Slot(slot) => slot_choice(slot),
+        AccentValue::Slot(slot) => slot.index(),
         AccentValue::Hex(_) => CUSTOM_CHOICE,
     });
     let custom = Accessor::from(move || {
@@ -366,8 +354,8 @@ fn accent_choice(shared: Shared) -> El {
         options: options.into(),
         chosen,
         on_change: Callback::new(move |index: usize| {
-            let accent = match HueSlot::ALL.get(index) {
-                Some(slot) => AccentValue::Slot(*slot),
+            let accent = match HueSlot::at(index) {
+                Some(slot) => AccentValue::Slot(slot),
                 None => AccentValue::Hex(packed(custom.get_untracked())),
             };
             by_name(&|seed| seed.accent = accent);

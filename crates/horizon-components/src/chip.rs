@@ -30,15 +30,6 @@ pub enum Tone {
     Danger,
 }
 
-/// A tone is what it is: another is another chip.
-impl horizon_ui::Keyed for Tone {
-    type Key = Self;
-
-    fn key(&self) -> Self {
-        *self
-    }
-}
-
 /// A tone that does not change, as a prop.
 impl From<Tone> for Accessor<Tone> {
     fn from(tone: Tone) -> Self {

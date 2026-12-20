@@ -48,10 +48,7 @@ pub(super) fn carried(seed: &Seed) -> super::horizon::ui::theme::Seed {
         surface_base: seed.surface_base,
         hues: seed.hues.to_vec(),
         accent: match seed.accent {
-            AccentValue::Slot(slot) => {
-                let place = HueSlot::ALL.iter().position(|other| *other == slot);
-                Accent::Hue(place.unwrap_or(0) as u8)
-            }
+            AccentValue::Slot(slot) => Accent::Hue(slot.index() as u8),
             AccentValue::Hex(color) => Accent::Color(color),
         },
         text_contrast: seed.text_contrast,
@@ -65,7 +62,7 @@ fn seed_of(carried: super::horizon::ui::theme::Seed) -> wasmtime::Result<Seed> {
     let hues: [u32; 6] = (carried.hues.try_into()).map_err(|_| none("other than six hues"))?;
     let accent = match carried.accent {
         Accent::Hue(place) => AccentValue::Slot(
-            *(HueSlot::ALL.get(place as usize)).ok_or_else(|| none("an accent that is no hue"))?,
+            HueSlot::at(place as usize).ok_or_else(|| none("an accent that is no hue"))?,
         ),
         Accent::Color(color) => AccentValue::Hex(color),
     };

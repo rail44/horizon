@@ -16,11 +16,10 @@ use horizon_ui::{Callback, Component, El, Resource, el};
 use horizon_ui::{Setter, effect, memo, signal, untrack};
 
 use horizon_components::markdown::{Headings, render};
-use horizon_components::{Button, ButtonSize, Chip, Notice, NoticeTone, Tone, scroll_keys};
+use horizon_components::{BackButton, Notice, NoticeTone, back_keys, field_chips, scroll_keys};
 use horizon_markdown::{LinkTarget, parse, resolve_link};
 use horizon_ui::keys::Key;
 
-const BACK: &str = "Back";
 const NO_DOCUMENT: &str = "No document";
 const UNSUPPORTED_LINK: &str = "Not a Markdown file";
 
@@ -179,11 +178,8 @@ fn header(state: State, can_go_back: Accessor<bool>, on_back: Callback<()>) -> E
         .when(
             move || can_go_back.get(),
             move || {
-                Button {
-                    label: BACK.into(),
-                    size: ButtonSize::Small,
-                    on_press: Some(Callback::new(move |()| on_back.run(()))),
-                    ..Default::default()
+                BackButton {
+                    on_press: Callback::new(move |()| on_back.run(())),
                 }
                 .class(styles::BACK)
             },
@@ -199,18 +195,10 @@ fn header(state: State, can_go_back: Accessor<bool>, on_back: Callback<()>) -> E
         .when(
             move || state.read.with(|read| !read.fields.is_empty()),
             move || {
-                el("div").class(styles::CHIPS).children(
-                    Accessor::from(move || state.read.with(|read| read.fields.clone())).map_keyed(
-                        |item| {
-                            let (key, value) = &item.get();
-                            Chip {
-                                tone: Tone::Muted.into(),
-                                text: format!("{key} {value}").into(),
-                            }
-                            .view()
-                        },
-                    ),
-                )
+                field_chips(Accessor::from(move || {
+                    state.read.with(|read| read.fields.clone())
+                }))
+                .class(styles::CHIPS)
             },
         )
 }
@@ -218,12 +206,7 @@ fn header(state: State, can_go_back: Accessor<bool>, on_back: Callback<()>) -> E
 /// The view's keys, in the order they are wanted.
 fn keys(scroll: El, size: Accessor<Option<(f64, f64)>>, on_back: Callback<()>) -> Vec<Key> {
     let mut keys = scroll_keys(scroll, size);
-    keys.push(
-        Key::group("h", "back")
-            .bind("h", move || on_back.run(()))
-            .bind("backspace", move || on_back.run(()))
-            .bind("left", move || on_back.run(())),
-    );
+    keys.push(back_keys(move || on_back.run(())));
     keys
 }
 
