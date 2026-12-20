@@ -505,10 +505,10 @@ impl AnswersLater<v2::PromptRequest> for Held {
     /// request is answered with the first one's message.
     fn answer_later(&self, request: v2::PromptRequest, responder: Responder<v2::PromptResponse>) {
         let Held { agent, id, session } = self;
-        let (content, text, sent) = match (agent.not_a_child(id))
-            .and_then(|()| prompt::read(&agent.takes, &request.prompt))
-        {
-            Ok(read) => read,
+        let prompt =
+            (agent.not_a_child(id)).and_then(|()| prompt::read(&agent.takes, &request.prompt));
+        let prompt = match prompt {
+            Ok(prompt) => prompt,
             Err(error) => {
                 let _ = responder.respond_with_error(error.into());
                 return;
@@ -539,9 +539,9 @@ impl AnswersLater<v2::PromptRequest> for Held {
         }
         let work = Work::Input(Input {
             message_id,
-            content,
-            sent,
-            text,
+            content: prompt.content,
+            sent: prompt.sent,
+            text: prompt.text,
             asked: vec![responder],
         });
         agent.start_with(id, session, turns, work);

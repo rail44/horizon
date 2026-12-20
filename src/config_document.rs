@@ -14,17 +14,6 @@ pub fn said(path: &Path, error: &dyn std::fmt::Display) -> String {
     format!("{}: {error}", path.display())
 }
 
-/// What was being done with the document's file when it went wrong.
-#[derive(Clone, Copy)]
-pub enum Stage {
-    /// Read from the file.
-    Read,
-    /// Parsed as TOML.
-    Parse,
-    /// Written to the file, its directory made.
-    Write,
-}
-
 /// The configuration at `path`, its document given to `change` and written
 /// back as `change` leaves it; the file is made where there is none. An
 /// error is `change`'s own, or why the file was not read, parsed or
@@ -33,29 +22,17 @@ pub fn edit(
     path: &Path,
     change: impl FnOnce(&mut DocumentMut) -> Result<(), String>,
 ) -> Result<(), String> {
-    edit_saying(path, change, |_, error| said(path, error))
-}
-
-/// [`edit`], with why the file was not read, parsed or written said by
-/// `say` rather than of its path.
-pub fn edit_saying(
-    path: &Path,
-    change: impl FnOnce(&mut DocumentMut) -> Result<(), String>,
-    say: impl Fn(Stage, &dyn std::fmt::Display) -> String,
-) -> Result<(), String> {
     let existing = match std::fs::read_to_string(path) {
         Ok(contents) => contents,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(say(Stage::Read, &error)),
+        Err(error) => return Err(said(path, &error)),
     };
-    let mut document: DocumentMut = existing
-        .parse()
-        .map_err(|error| say(Stage::Parse, &error))?;
+    let mut document: DocumentMut = existing.parse().map_err(|error| said(path, &error))?;
     change(&mut document)?;
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|error| say(Stage::Write, &error))?;
+        std::fs::create_dir_all(parent).map_err(|error| said(path, &error))?;
     }
-    std::fs::write(path, document.to_string()).map_err(|error| say(Stage::Write, &error))
+    std::fs::write(path, document.to_string()).map_err(|error| said(path, &error))
 }
 
 /// The table `name` of `parent`, made where there is none, with no header

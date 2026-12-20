@@ -16,8 +16,6 @@ use toml_edit::{DocumentMut, Item, TableLike};
 use horizon_theme::palette::hex;
 use horizon_theme::seed::{HueSlot, Seed};
 
-use crate::config_document::Stage;
-
 /// Writes `seed` into the resolved config file's seed keys, creating the
 /// file (and its parent directory) if neither exists yet. Returns the path
 /// written to, on success.
@@ -33,28 +31,12 @@ pub fn save(seed: &Seed) -> Result<PathBuf, String> {
 /// temp file instead of depending on `horizon_config::resolved_path`'s
 /// environment-based resolution.
 fn save_to_path(seed: &Seed, path: &Path) -> Result<(), String> {
-    crate::config_document::edit_saying(
-        path,
-        |document| write_seed(document, seed),
-        |stage, error| match stage {
-            Stage::Parse => format!("could not parse existing config file: {error}"),
-            Stage::Read | Stage::Write => error.to_string(),
-        },
-    )
-}
-
-/// Retain existing table syntax and reject scalar or array section values.
-fn table_mut<'a>(
-    parent: &'a mut dyn TableLike,
-    key: &str,
-    name: &'static str,
-) -> Result<&'a mut dyn TableLike, String> {
-    (crate::config_document::table(parent, key)).map_err(|_| format!("{name} must be a TOML table"))
+    crate::config_document::edit(path, |document| write_seed(document, seed))
 }
 
 /// Set only the seed's keys, preserving other values, comments and table syntax.
 fn write_seed(document: &mut DocumentMut, seed: &Seed) -> Result<(), String> {
-    let theme = table_mut(document.as_table_mut(), "theme", "theme")?;
+    let theme = crate::config_document::table(document.as_table_mut(), "theme")?;
 
     set_value(
         theme,
@@ -68,7 +50,7 @@ fn write_seed(document: &mut DocumentMut, seed: &Seed) -> Result<(), String> {
     );
     set_value(theme, "text_contrast", toml_edit::value(seed.text_contrast));
 
-    let ansi = table_mut(theme, "ansi", "theme.ansi")?;
+    let ansi = crate::config_document::table(theme, "ansi")?;
     for slot in HueSlot::ALL {
         set_value(
             ansi,
