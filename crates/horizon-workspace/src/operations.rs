@@ -492,16 +492,8 @@ impl Workspace {
         let tab_id = tab.id;
         let pane_ids = tab.root.pane_ids();
         let session_ids = self.remove_panes(&pane_ids);
-        self.root = match self.root.without_tab(tab_id) {
-            Some(mut root) => {
-                root.flatten();
-                root
-            }
-            None => LayoutNode::Tabs(TabGroup {
-                id: group,
-                ..TabGroup::empty()
-            }),
-        };
+        let root = self.root.without_tab(tab_id);
+        self.install_root(root);
         let dissolved = self.dissolve_lone_groups();
         self.settle_focus_after(Some(group), &dissolved);
         session_ids
@@ -652,6 +644,24 @@ impl Workspace {
         closed
     }
 
+    /// Puts `node` in place of the root, flattened; with nothing left, an
+    /// empty root keeping the root group's id where the root was a group.
+    pub(crate) fn install_root(&mut self, node: Option<LayoutNode>) {
+        self.root = match node {
+            Some(mut root) => {
+                root.flatten();
+                root
+            }
+            None => LayoutNode::Tabs(match &self.root {
+                LayoutNode::Tabs(group) => TabGroup {
+                    id: group.id,
+                    ..TabGroup::empty()
+                },
+                _ => TabGroup::empty(),
+            }),
+        };
+    }
+
     pub(crate) fn detach_pane(&mut self, pane_id: PaneId) -> Option<SessionId> {
         let session_id = self
             .panes
@@ -665,19 +675,8 @@ impl Workspace {
             .map(|(group, _)| *group);
 
         self.panes.retain(|pane| pane.id != pane_id);
-        self.root = match self.root.without_pane(pane_id) {
-            Some(mut root) => {
-                root.flatten();
-                root
-            }
-            None => LayoutNode::Tabs(match &self.root {
-                LayoutNode::Tabs(group) => TabGroup {
-                    id: group.id,
-                    ..TabGroup::empty()
-                },
-                _ => TabGroup::empty(),
-            }),
-        };
+        let root = self.root.without_pane(pane_id);
+        self.install_root(root);
         let dissolved = self.dissolve_lone_groups();
         let focused = self.focus == Some(pane_id);
         if focused {

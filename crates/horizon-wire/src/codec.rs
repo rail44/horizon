@@ -39,8 +39,4 @@ impl DecodeSkipLog {
             );
         }
     }
-
-    pub fn skipped(&self) -> u64 {
-        self.skipped
-    }
 }

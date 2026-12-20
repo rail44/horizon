@@ -287,25 +287,40 @@ impl TerminaldHandle {
     }
 }
 
+/// Per-probe budget for a drained daemon's process to actually exit,
+/// observed as its socket refusing connections — shared by
+/// [`wait_for_drain`] and the runtime clients' recovery drain
+/// (`common::Timeouts::drain_exit`).
+pub(crate) const DRAIN_EXIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+const DRAIN_POLL: std::time::Duration = std::time::Duration::from_millis(50);
+
 /// Waits for a drained daemon's socket to stop accepting connections — the
 /// observable completion signal for both daemons' drains (a drain exit
 /// leaves the socket *file* behind, so file existence proves nothing).
 pub fn wait_for_drain(socket_path: &Path) -> Result<(), String> {
-    const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
-    const POLL: std::time::Duration = std::time::Duration::from_millis(50);
-    let deadline = std::time::Instant::now() + TIMEOUT;
+    if wait_until_refusing(socket_path, DRAIN_EXIT_TIMEOUT) {
+        Ok(())
+    } else {
+        Err(format!(
+            "the daemon at {} did not drain within {:.1}s",
+            socket_path.display(),
+            DRAIN_EXIT_TIMEOUT.as_secs_f64()
+        ))
+    }
+}
+
+/// True once `socket_path` refuses connections; false once `timeout` runs
+/// out with it still accepting.
+pub(crate) fn wait_until_refusing(socket_path: &Path, timeout: std::time::Duration) -> bool {
+    let deadline = std::time::Instant::now() + timeout;
     loop {
         if std::os::unix::net::UnixStream::connect(socket_path).is_err() {
-            return Ok(());
+            return true;
         }
         if std::time::Instant::now() >= deadline {
-            return Err(format!(
-                "the daemon at {} did not drain within {:.1}s",
-                socket_path.display(),
-                TIMEOUT.as_secs_f64()
-            ));
+            return false;
         }
-        std::thread::sleep(POLL);
+        std::thread::sleep(DRAIN_POLL);
     }
 }
 

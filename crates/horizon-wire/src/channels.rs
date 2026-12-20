@@ -9,7 +9,7 @@
 //! per-item error instead of buffering many megabytes. Enforcement follows
 //! rch's transport model: a receiver's cap is its `MAX_ITEM_SIZE` const
 //! parameter (carried with the receiver when it is transported — see
-//! [`CappedReceiver`]/[`CappedWatchReceiver`]), which bounds *both* the
+//! [`CappedReceiver`]), which bounds *both* the
 //! forwarding serialize on the sending peer and the decode on the receiving
 //! peer (the receiver is what every attachment channel here transports).
 //!
@@ -59,8 +59,7 @@ pub const CHANNEL_BUFFER: usize = 64;
 /// transported): the attachment transports the receiver, so this one const
 /// bounds both the daemon's forwarding serialize (`send_impl`) and the
 /// client's decode. The watch *sender's* runtime `max_item_size` is inert
-/// in this topology — nothing transports the sender — so it is not set. See
-/// [`CappedWatchReceiver`].
+/// in this topology — nothing transports the sender — so it is not set.
 pub const FRAME_MAX_ITEM_BYTES: usize = 4 * 1024 * 1024;
 
 /// Terminal *event* channel items (`TerminalUpdate`: title, bell, clipboard,
@@ -108,24 +107,6 @@ pub const RTC_MAX_REPLY_BYTES: usize = FRAME_MAX_ITEM_BYTES + 1024 * 1024;
 /// the creator's cap as the creator-side receive limit).
 pub type CappedReceiver<T, const MAX_ITEM_SIZE: usize> =
     rch::mpsc::Receiver<T, WireCodec, { rch::DEFAULT_BUFFER }, MAX_ITEM_SIZE>;
-
-/// The `rch::watch` counterpart of [`CappedReceiver`] — a watch receiver
-/// whose per-item size cap is its `MAX_ITEM_SIZE` const parameter (carried
-/// with it when transported, exactly as for mpsc). The frame path
-/// (`docs/remoc-adoption-design.md` §5 Option A) is the one channel class
-/// that uses it: a snapshot-valued signal where the current value is always
-/// the latest full frame, a slow reader observes a skipping sequence that
-/// converges on the final value, and there is no queue to bound — only the
-/// per-frame item size, which [`FRAME_MAX_ITEM_BYTES`] sets. The daemon
-/// transports this receiver and keeps the sender, so the receiver's const
-/// is the effective cap in *both* directions: `rch::watch::Receiver`'s
-/// serializer drives the forwarding with this const, and the client's
-/// deserializer decodes with it. The sender's runtime `max_item_size` is
-/// therefore never consulted in this topology and is left unset (see
-/// [`FRAME_MAX_ITEM_BYTES`]); set only this receiver const with
-/// [`set_max_item_size`](remoc::rch::watch::Receiver::set_max_item_size).
-pub type CappedWatchReceiver<T, const MAX_ITEM_SIZE: usize> =
-    rch::watch::Receiver<T, WireCodec, MAX_ITEM_SIZE>;
 
 /// Drains one inbound `rch::mpsc` channel into `route`, forever: the
 /// receive-side loop every hub repeats for every channel a client sends

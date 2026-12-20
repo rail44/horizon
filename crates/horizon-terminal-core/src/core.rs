@@ -18,7 +18,6 @@ use libghostty_vt::report::SizeReportSize;
 use libghostty_vt::selection::Selection;
 use libghostty_vt::snapshot::Decoder;
 use libghostty_vt::terminal::ScrollViewport;
-use termwiz::input::{KeyCode, Modifiers};
 
 #[cfg(test)]
 pub(crate) use self::color::Rgb;
@@ -30,8 +29,8 @@ pub use self::keys::KeyStroke;
 use self::osc_notify::OscNotificationScanner;
 use self::render::{Engine, alternate_screen, mode, mouse_mode};
 use crate::types::{
-    KeyEventKind, TerminalFrame, TerminalMouseKind, TerminalMouseReport, TerminalScroll,
-    TerminalSelectionKind, TerminalSelectionPoint, TerminalSize,
+    TerminalFrame, TerminalMouseKind, TerminalMouseReport, TerminalScroll, TerminalSelectionKind,
+    TerminalSelectionPoint, TerminalSize,
 };
 
 mod color;
@@ -462,25 +461,6 @@ impl TerminalCore {
         draw.forget();
     }
 
-    /// The bytes a key writes, in the modes the program has asked for:
-    /// the engine's encoder's, from what the wire carries of the key (no
-    /// physical key's name; see [`Self::key_stroke`] for a view's own).
-    pub fn key_input(
-        &self,
-        key: KeyCode,
-        mods: Modifiers,
-        event: KeyEventKind,
-        text: Option<&str>,
-    ) -> Vec<u8> {
-        self.key_stroke(&KeyStroke {
-            code: "",
-            key,
-            modifiers: mods,
-            kind: event,
-            made: text,
-        })
-    }
-
     /// Text with no key behind it (an input method's commit), as the
     /// engine's encoder writes a key it has no name for with that text.
     pub fn text_input(&self, text: &str) -> Vec<u8> {
@@ -599,10 +579,4 @@ fn cell_pixels(size: TerminalSize) -> (u32, u32) {
         size.pixel_width as u32 / size.cols.max(1) as u32,
         size.pixel_height as u32 / size.rows.max(1) as u32,
     )
-}
-
-impl Default for TerminalCore {
-    fn default() -> Self {
-        Self::new(TerminalSize::default())
-    }
 }

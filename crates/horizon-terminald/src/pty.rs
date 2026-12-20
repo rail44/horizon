@@ -112,8 +112,7 @@ impl Pty {
         Ok(Self::around(master))
     }
 
-    /// Another descriptor for the master side, for a PTY taken back after
-    /// a handover that did not happen.
+    /// Another descriptor for the master side, for a handover.
     pub(crate) fn master(&self) -> io::Result<OwnedFd> {
         self.master.try_clone()
     }
@@ -126,10 +125,6 @@ impl Pty {
     /// The mark that says this PTY was given to the next image.
     pub(crate) fn handed_over(&self) -> HandedOver {
         self.handed_over.clone()
-    }
-
-    pub(crate) fn master_fd(&self) -> RawFd {
-        self.master.as_raw_fd()
     }
 
     /// Sends `SIGWINCH` to the PTY's foreground process group, which has a

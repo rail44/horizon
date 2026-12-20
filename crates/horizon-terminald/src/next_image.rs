@@ -53,16 +53,7 @@ pub(crate) fn hand_over(terminals: &TerminalHost, next: &NextImage) -> String {
     let handed = terminals.hand_over();
     let reason = start(&handed, next);
     eprintln!("horizon-terminald: the next image did not start ({reason}); going on here");
-    let taken = (handed.into_iter())
-        .filter_map(|handed| match handed.take_back() {
-            Ok(taken) => Some(taken),
-            Err(error) => {
-                eprintln!("horizon-terminald: a terminal not taken back: {error}");
-                None
-            }
-        })
-        .collect();
-    terminals.take(taken);
+    terminals.take(handed);
     reason
 }
 
@@ -73,7 +64,7 @@ fn start(handed: &[Handed], next: &NextImage) -> String {
         Err(error) => return format!("the handover was not written: {error}"),
     };
     let mut kept = vec![next.listener, file.as_raw_fd()];
-    kept.extend(handed.iter().map(|handed| handed.pty.master_fd()));
+    kept.extend(handed.iter().map(|handed| handed.master.as_raw_fd()));
     for fd in &kept {
         if let Err(error) = pty::keep_across_exec(*fd) {
             restore(&kept);

@@ -17,6 +17,8 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
+use super::DRAIN_EXIT_TIMEOUT;
+
 /// The bound on the whole establishment sequence — for terminald the chmux
 /// handshake, base-channel handover, and the `hello` rtc call; for the
 /// agent the ACP `initialize`. A healthy daemon completes it in milliseconds;
@@ -55,13 +57,6 @@ pub(super) const SILENCE_MISMATCH_THRESHOLD: u32 = 3;
 /// Deadline for one established call; a timeout leaves the connection live.
 /// Agent session calls can wait seconds for the agent to replay its event log.
 pub(super) const OP_TIMEOUT: Duration = Duration::from_secs(30);
-
-/// Per-probe budget for a drained daemon's process to actually exit,
-/// observed as its socket refusing connections -- the same signal (and the
-/// same 2s budget) as `super::wait_for_drain`, which the explicit reload
-/// commands use.
-const DRAIN_EXIT_TIMEOUT: Duration = Duration::from_secs(2);
-const DRAIN_POLL: Duration = Duration::from_millis(50);
 
 /// One daemon connection's control block: cancellation and establishment
 /// state. Created per runtime instance and replaced wholesale when that
@@ -365,19 +360,14 @@ pub(super) async fn with_deadline<T>(
 /// True once `socket_path` refuses connections (the daemon process is
 /// gone -- its drain exit leaves the socket file behind, so file
 /// existence proves nothing); false if it still accepts when
-/// [`DRAIN_EXIT_TIMEOUT`] runs out.
+/// `drain_exit` runs out. The probe runs on a blocking thread, so the
+/// runtime's other tasks go on.
 pub(super) async fn wait_until_refusing(
     socket_path: &std::path::Path,
     drain_exit: Duration,
 ) -> bool {
-    let deadline = tokio::time::Instant::now() + drain_exit;
-    loop {
-        if tokio::net::UnixStream::connect(socket_path).await.is_err() {
-            return true;
-        }
-        if tokio::time::Instant::now() >= deadline {
-            return false;
-        }
-        tokio::time::sleep(DRAIN_POLL).await;
-    }
+    let socket_path = socket_path.to_path_buf();
+    tokio::task::spawn_blocking(move || super::wait_until_refusing(&socket_path, drain_exit))
+        .await
+        .unwrap_or(false)
 }

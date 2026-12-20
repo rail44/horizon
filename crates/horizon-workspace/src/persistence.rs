@@ -395,24 +395,11 @@ impl Workspace {
     }
 
     fn prune_layout_panes(&mut self, removed: &[PaneId]) {
-        let empty = |root: &LayoutNode| match root {
-            LayoutNode::Tabs(group) => TabGroup {
-                id: group.id,
-                ..TabGroup::empty()
-            },
-            _ => TabGroup::empty(),
-        };
         let mut root = Some(self.root.clone());
         for pane_id in removed {
             root = root.and_then(|node| node.without_pane(*pane_id));
         }
-        self.root = match root {
-            Some(mut root) => {
-                root.flatten();
-                root
-            }
-            None => LayoutNode::Tabs(empty(&self.root)),
-        };
+        self.install_root(root);
         self.dissolve_lone_groups();
         if self
             .focus

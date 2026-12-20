@@ -18,7 +18,7 @@ use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use uuid::Uuid;
 
-use crate::handover::{Handed, Taken};
+use crate::handover::Handed;
 use crate::pty::{self, HandedOver, Pty, ReadStop};
 use crate::session::{Start, spawn_terminal, start_session};
 
@@ -275,9 +275,18 @@ impl TerminalHost {
                      what it had left is not written"
                 );
             }
+            let master = match handing.pty.master() {
+                Ok(master) => master,
+                Err(error) => {
+                    eprintln!(
+                        "horizon-terminald: terminal {session_id}'s master descriptor was not duplicated: {error}"
+                    );
+                    continue;
+                }
+            };
             handed.push(Handed {
                 session_id,
-                pty: handing.pty,
+                master,
                 pid,
                 cwd: session.cwd,
                 program_status: session.program_status,
@@ -289,7 +298,7 @@ impl TerminalHost {
 
     /// Serves sessions handed over: from the previous image, or back from
     /// a [`Self::hand_over`] whose next image did not start.
-    pub(crate) fn take(&self, taken: Vec<Taken>) {
+    pub(crate) fn take(&self, taken: Vec<Handed>) {
         for taken in taken {
             let session_id = taken.session_id;
             let pty = match Pty::adopt(taken.master) {

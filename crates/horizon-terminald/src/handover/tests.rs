@@ -1,9 +1,9 @@
 use std::path::Path;
 
 use super::*;
-use crate::pty::Program;
+use crate::pty::{Program, Pty};
 
-fn a_pty() -> Arc<Pty> {
+fn a_pty() -> Pty {
     let (pty, _) = Pty::spawn(
         TerminalSize::new(20, 5),
         Program {
@@ -14,13 +14,13 @@ fn a_pty() -> Arc<Pty> {
         },
     )
     .unwrap();
-    Arc::new(pty)
+    pty
 }
 
-fn handed(pty: Arc<Pty>) -> Handed {
+fn handed(pty: &Pty) -> Handed {
     Handed {
         session_id: Uuid::new_v4(),
-        pty,
+        master: pty.master().unwrap(),
         pid: 4242,
         cwd: Some("/tmp/somewhere".into()),
         program_status: None,
@@ -37,7 +37,7 @@ fn handed(pty: Arc<Pty>) -> Handed {
 #[test]
 fn what_is_written_is_read_back() {
     let pty = a_pty();
-    let one = handed(pty.clone());
+    let one = handed(&pty);
     let file = write(std::slice::from_ref(&one)).unwrap();
     let taken = read(file).unwrap();
     assert_eq!(taken.len(), 1);
@@ -49,11 +49,11 @@ fn what_is_written_is_read_back() {
     assert_eq!(taken.core.scrollback_lines, 321);
     assert_eq!(taken.core.state, one.core.state);
     assert_eq!(taken.core.unread, one.core.unread);
-    // The same open descriptor: the `Pty` still owns it, so the taken
-    // owner is let go of without closing it.
+    // The same open descriptor: `one` still owns it, so the taken owner
+    // is let go of without closing it.
     assert_eq!(
         std::os::fd::AsRawFd::as_raw_fd(&taken.master),
-        pty.master_fd()
+        std::os::fd::AsRawFd::as_raw_fd(&one.master)
     );
     std::mem::forget(taken.master);
 }

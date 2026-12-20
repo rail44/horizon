@@ -102,6 +102,34 @@ impl Default for TerminalStyle {
     }
 }
 
+impl TerminalStyle {
+    /// Whether every field of `self` is the given one: the fields of a
+    /// style compared without owning it (the merge key for a cell's style
+    /// against the last run's).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the seven fields of TerminalStyle, passed from the borrowed style"
+    )]
+    pub(crate) fn same_fields(
+        &self,
+        fg: TerminalColor,
+        bg: TerminalColor,
+        italic: bool,
+        strikethrough: bool,
+        underline: TerminalUnderline,
+        underline_color: Option<TerminalColor>,
+        url: Option<&str>,
+    ) -> bool {
+        self.fg == fg
+            && self.bg == bg
+            && self.italic == italic
+            && self.strikethrough == strikethrough
+            && self.underline == underline
+            && self.underline_color == underline_color
+            && self.url.as_deref() == url
+    }
+}
+
 /// A run read as text: what [`TerminalLine::spans`] gives, for reading a
 /// row (a test, a link's lookup) rather than drawing it.
 #[derive(Clone, Copy, Debug)]
@@ -285,20 +313,6 @@ pub struct TerminalSelection {
 }
 
 impl TerminalFrame {
-    /// An empty frame — no rows, no cursor, no styling.
-    pub fn empty() -> Self {
-        Self {
-            lines: Vec::new(),
-            cursor: None,
-            selection: None,
-            mouse_reporting: false,
-            palette_overrides: Vec::new(),
-            scrollback_available: false,
-            back: 0,
-            below: None,
-        }
-    }
-
     /// The frame's rows as text, each right-trimmed, joined with `\n`.
     pub fn text(&self) -> String {
         (self.lines.iter())

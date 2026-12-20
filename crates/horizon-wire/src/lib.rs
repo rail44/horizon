@@ -25,9 +25,9 @@ pub mod socket;
 pub mod spawn;
 
 pub use channels::{
-    CHANNEL_BUFFER, COMMAND_MAX_ITEM_BYTES, CappedReceiver, CappedWatchReceiver,
-    FRAME_MAX_ITEM_BYTES, RTC_MAX_REPLY_BYTES, RTC_MAX_REQUEST_BYTES,
-    TERMINAL_EVENT_MAX_ITEM_BYTES, channel_schema, receive_pump,
+    CHANNEL_BUFFER, COMMAND_MAX_ITEM_BYTES, CappedReceiver, FRAME_MAX_ITEM_BYTES,
+    RTC_MAX_REPLY_BYTES, RTC_MAX_REQUEST_BYTES, TERMINAL_EVENT_MAX_ITEM_BYTES, channel_schema,
+    receive_pump,
 };
 pub use codec::{DecodeSkipLog, WireCodec};
 pub use hub::{HelloGate, HubError, negotiate_hello};

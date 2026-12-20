@@ -8,9 +8,8 @@
 
 use std::fs::File;
 use std::io::{self, Read, Seek, Write};
-use std::os::fd::{FromRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -18,26 +17,14 @@ use horizon_terminal_core::{HandedCore, TerminalColorScheme, TerminalProgramStat
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::pty::Pty;
-
 /// The format of the file. A version the reader does not know is still
 /// read for what it can.
 const VERSION: u32 = 1;
 
-/// One terminal as this image gives it.
+/// One terminal as this image gives it, or as the next image takes it.
 pub(crate) struct Handed {
     pub(crate) session_id: Uuid,
     /// Its master side, open until the next image starts.
-    pub(crate) pty: Arc<Pty>,
-    pub(crate) pid: u32,
-    pub(crate) cwd: Option<PathBuf>,
-    pub(crate) program_status: Option<TerminalProgramStatus>,
-    pub(crate) core: HandedCore,
-}
-
-/// One terminal as the next image takes it.
-pub(crate) struct Taken {
-    pub(crate) session_id: Uuid,
     pub(crate) master: OwnedFd,
     pub(crate) pid: u32,
     pub(crate) cwd: Option<PathBuf>,
@@ -82,7 +69,7 @@ pub(crate) fn write(sessions: &[Handed]) -> io::Result<OwnedFd> {
         sessions: (sessions.iter())
             .map(|handed| Session {
                 session_id: handed.session_id,
-                master: handed.pty.master_fd(),
+                master: handed.master.as_raw_fd(),
                 pid: handed.pid,
                 size: handed.core.size,
                 cwd: handed.cwd.clone(),
@@ -103,7 +90,7 @@ pub(crate) fn write(sessions: &[Handed]) -> io::Result<OwnedFd> {
 
 /// Reads what the previous image wrote to `fd`. A session whose
 /// descriptor is not open is left out.
-pub(crate) fn read(fd: OwnedFd) -> io::Result<Vec<Taken>> {
+pub(crate) fn read(fd: OwnedFd) -> io::Result<Vec<Handed>> {
     let mut text = Vec::new();
     File::from(fd).read_to_end(&mut text)?;
     let contents: FileContents = serde_json::from_slice(&text)?;
@@ -114,7 +101,7 @@ pub(crate) fn read(fd: OwnedFd) -> io::Result<Vec<Taken>> {
             contents.version
         );
     }
-    let mut taken = Vec::new();
+    let mut handed = Vec::new();
     for session in contents.sessions {
         // SAFETY: `fcntl` with this command takes no pointers.
         if unsafe { libc::fcntl(session.master, libc::F_GETFD) } == -1 {
@@ -128,7 +115,7 @@ pub(crate) fn read(fd: OwnedFd) -> io::Result<Vec<Taken>> {
         // session alone, and it is taken once.
         let master = unsafe { OwnedFd::from_raw_fd(session.master) };
         let decoded = |text: &str| STANDARD.decode(text).unwrap_or_default();
-        taken.push(Taken {
+        handed.push(Handed {
             session_id: session.session_id,
             master,
             pid: session.pid,
@@ -145,7 +132,7 @@ pub(crate) fn read(fd: OwnedFd) -> io::Result<Vec<Taken>> {
             },
         });
     }
-    Ok(taken)
+    Ok(handed)
 }
 
 /// A file with no name: a `memfd` on Linux, an unlinked temporary file
@@ -178,21 +165,6 @@ fn anonymous_file() -> io::Result<File> {
             .open(&path)?;
         std::fs::remove_file(&path)?;
         Ok(file)
-    }
-}
-
-impl Handed {
-    /// The terminal as this image takes it back, when the next image did
-    /// not start.
-    pub(crate) fn take_back(self) -> io::Result<Taken> {
-        Ok(Taken {
-            session_id: self.session_id,
-            master: self.pty.master()?,
-            pid: self.pid,
-            cwd: self.cwd,
-            program_status: self.program_status,
-            core: self.core,
-        })
     }
 }
 

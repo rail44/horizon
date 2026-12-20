@@ -19,11 +19,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use remoc::RemoteSend;
 use tokio::net::UnixStream;
-use tokio::task::JoinHandle;
-
-use crate::codec::WireCodec;
 
 /// Starting delay for the connect retry loop's exponential backoff
 /// (doubling, capped at 1s -- see [`connect_or_spawn_daemon`]). A daemon
@@ -144,35 +140,6 @@ fn detach_stdio(command: &mut std::process::Command, socket_path: &Path) {
             command.stdout(Stdio::null()).stderr(Stdio::null());
         }
     }
-}
-
-/// Establishes the remoc connection over an already-connected stream and
-/// takes the hub client the daemon hands over on the base channel.
-///
-/// Returns the client and the chmux mux task; the caller owns that task and
-/// must abort it when done (which closes the socket, so a daemon's
-/// one-at-a-time accept loop can serve the next connection).
-///
-/// This is the client-side counterpart of [`crate::daemon::serve_connection`],
-/// factored here so any client (the shell's runtime clients, the board
-/// library, a test harness) shares one definition.
-pub async fn connect_hub_client<T: RemoteSend>(
-    stream: UnixStream,
-) -> Result<(T, JoinHandle<()>), String> {
-    let (read_half, write_half) = stream.into_split();
-    let (conn, _base_tx, mut base_rx) =
-        remoc::Connect::io::<_, _, (), T, WireCodec>(remoc::Cfg::default(), read_half, write_half)
-            .await
-            .map_err(|e| format!("remoc connect failed: {e}"))?;
-    let conn_task = tokio::spawn(async move {
-        let _ = conn.await;
-    });
-    let hub = base_rx
-        .recv()
-        .await
-        .map_err(|e| format!("base channel error: {e}"))?
-        .ok_or("the daemon closed the connection before handing over its hub client")?;
-    Ok((hub, conn_task))
 }
 
 /// Where to look for a daemon binary: first, an explicit override via the

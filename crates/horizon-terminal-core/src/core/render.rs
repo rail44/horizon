@@ -490,13 +490,15 @@ impl<'a> SpanStyle<'a> {
     }
 
     fn matches(&self, style: &TerminalStyle) -> bool {
-        style.fg == self.fg
-            && style.bg == self.bg
-            && style.italic == self.italic
-            && style.strikethrough == self.strikethrough
-            && style.underline == self.underline
-            && style.underline_color == self.underline_color
-            && style.url.as_deref() == self.url
+        style.same_fields(
+            self.fg,
+            self.bg,
+            self.italic,
+            self.strikethrough,
+            self.underline,
+            self.underline_color,
+            self.url,
+        )
     }
 
     fn owned(&self) -> TerminalStyle {

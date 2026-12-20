@@ -10,7 +10,7 @@ use horizon_terminal_core::{
 use uuid::Uuid;
 
 use super::*;
-use crate::handover::Taken;
+use crate::handover::Handed;
 use crate::pty::{Program, Pty};
 
 fn spec() -> TerminalSpawnSpec {
@@ -133,7 +133,7 @@ fn a_terminal_whose_state_is_not_read_is_asked_to_draw_again() {
     thread::sleep(Duration::from_millis(300));
     let session_id = Uuid::new_v4();
     let host = TerminalHost::new();
-    host.take(vec![Taken {
+    host.take(vec![Handed {
         session_id,
         master: pty.master().unwrap(),
         pid,
