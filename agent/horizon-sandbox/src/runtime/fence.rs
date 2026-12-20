@@ -21,10 +21,6 @@ impl FenceRuntime {
             binary: binary.into(),
         }
     }
-
-    pub fn binary(&self) -> &Path {
-        &self.binary
-    }
 }
 
 impl SandboxRuntime for FenceRuntime {

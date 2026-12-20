@@ -43,12 +43,6 @@ pub trait Keys: Send + Sync {
     fn remove(&self, name: &str) -> Result<(), String>;
 }
 
-/// Whether `setup` keeps the keys in `keys.toml` beside `providers.toml`,
-/// and `home` has a directory for it.
-pub(crate) fn in_file(home: &Home, setup: &Setup) -> bool {
-    setup.keys == Kept::File && home.keys_file().is_some()
-}
-
 /// The keys where `setup` says they are kept: `keys.toml` when it says a
 /// file and `home` has a directory for it, else `keystore`.
 pub(crate) fn of<'a>(home: &Home, setup: &Setup, keystore: &'a dyn Keys) -> KeptIn<'a> {

@@ -6,18 +6,6 @@ use agent_client_protocol::v2::schema as v2;
 use super::rpc::RpcError;
 use crate::parts::Take;
 
-/// A prompt read: the message it makes, and the person's own words.
-#[derive(Debug)]
-pub(super) struct Prompt {
-    /// The message's text blocks, in the prompt's order.
-    pub(super) content: Vec<String>,
-    /// The person's own text, without what the files it names add.
-    pub(super) text: String,
-    /// The blocks as they were sent, where some are not text: what the
-    /// client is told the message is, again.
-    pub(super) sent: Option<serde_json::Value>,
-}
-
 /// The id of the message a prompt sent to session `session` under `key`
 /// makes: the same one each time the prompt is sent again.
 pub(super) fn keyed_id(session: &str, key: &str) -> String {
@@ -26,23 +14,26 @@ pub(super) fn keyed_id(session: &str, key: &str) -> String {
     format!("msg_{}", id.simple())
 }
 
-/// `blocks` as a prompt, the agent's parts taking `takes`; or why this
-/// agent does not take one of them.
-pub(super) fn read(takes: &[Take], blocks: &[v2::ContentBlock]) -> Result<Prompt, RpcError> {
-    let mut prompt = Prompt {
-        content: Vec::new(),
-        text: String::new(),
-        sent: None,
-    };
+/// `blocks` as a prompt, the agent's parts taking `takes`: the message's
+/// text blocks in the prompt's order, the person's own text without what
+/// the files it names add, and the blocks as they were sent where some are
+/// not text; or why this agent does not take one of them.
+pub(super) fn read(
+    takes: &[Take],
+    blocks: &[v2::ContentBlock],
+) -> Result<(Vec<String>, String, Option<serde_json::Value>), RpcError> {
+    let mut content = Vec::new();
+    let mut text = String::new();
+    let mut sent = None;
     for block in blocks {
         match block {
-            v2::ContentBlock::Text(text) => {
-                prompt.content.push(text.text.clone());
-                prompt.text.push_str(&text.text);
+            v2::ContentBlock::Text(part) => {
+                content.push(part.text.clone());
+                text.push_str(&part.text);
             }
-            v2::ContentBlock::ResourceLink(link) => prompt.content.push(linked(link)),
+            v2::ContentBlock::ResourceLink(link) => content.push(linked(link)),
             v2::ContentBlock::Resource(resource) if takes.contains(&Take::Files) => {
-                prompt.content.push(embedded(&resource.resource)?);
+                content.push(embedded(&resource.resource)?);
             }
             v2::ContentBlock::Resource(_) => return Err(not_taken("embeddedContext")),
             v2::ContentBlock::Image(_) => return Err(not_taken("image")),
@@ -58,9 +49,9 @@ pub(super) fn read(takes: &[Take], blocks: &[v2::ContentBlock]) -> Result<Prompt
         .iter()
         .any(|block| !matches!(block, v2::ContentBlock::Text(_)))
     {
-        prompt.sent = serde_json::to_value(blocks).ok();
+        sent = serde_json::to_value(blocks).ok();
     }
-    Ok(prompt)
+    Ok((content, text, sent))
 }
 
 /// The operation a message's note of the blocks it was sent in is under,
@@ -123,7 +114,7 @@ mod tests {
 
     #[test]
     fn a_linked_file_gives_its_location_and_an_embedded_one_its_text() {
-        let prompt = read(
+        let (content, words, sent) = read(
             &[Take::Files],
             &[
                 text("look at "),
@@ -132,40 +123,21 @@ mod tests {
             ],
         )
         .unwrap();
-        assert_eq!(prompt.text, "look at ");
+        assert_eq!(words, "look at ");
         // What was sent is kept as it was sent, for the client.
-        let sent: Vec<v2::ContentBlock> =
-            serde_json::from_value(prompt.sent.clone().unwrap()).unwrap();
+        let sent: Vec<v2::ContentBlock> = serde_json::from_value(sent.unwrap()).unwrap();
         assert!(matches!(sent[1], v2::ContentBlock::ResourceLink(_)));
         assert!(matches!(sent[2], v2::ContentBlock::Resource(_)));
-        assert!(
-            read(&[Take::Files], &[text("only text")])
-                .unwrap()
-                .sent
-                .is_none()
-        );
-        assert_eq!(prompt.content.len(), 3);
-        assert_eq!(prompt.content[0], "look at ");
-        assert!(
-            prompt.content[1].contains("plan.md"),
-            "{:?}",
-            prompt.content
-        );
-        assert!(
-            prompt.content[1].contains("file:///w/plan.md"),
-            "{:?}",
-            prompt.content
-        );
-        assert!(
-            prompt.content[2].contains("file:///w/notes.txt"),
-            "{:?}",
-            prompt.content
-        );
-        assert!(
-            prompt.content[2].contains("NOTE-TEXT"),
-            "{:?}",
-            prompt.content
-        );
+        assert!(matches!(
+            read(&[Take::Files], &[text("only text")]),
+            Ok((_, _, None))
+        ));
+        assert_eq!(content.len(), 3);
+        assert_eq!(content[0], "look at ");
+        assert!(content[1].contains("plan.md"), "{:?}", content);
+        assert!(content[1].contains("file:///w/plan.md"), "{:?}", content);
+        assert!(content[2].contains("file:///w/notes.txt"), "{:?}", content);
+        assert!(content[2].contains("NOTE-TEXT"), "{:?}", content);
     }
 
     #[test]
@@ -189,12 +161,8 @@ mod tests {
     fn a_link_is_named_by_its_title_when_it_has_one() {
         let mut link = v2::ResourceLink::new("plan.md", "file:///w/plan.md");
         link.title = Some("The plan".to_string());
-        let prompt = read(&[], &[v2::ContentBlock::ResourceLink(link)]).unwrap();
-        assert!(
-            prompt.content[0].contains("The plan"),
-            "{:?}",
-            prompt.content
-        );
+        let (content, _, _) = read(&[], &[v2::ContentBlock::ResourceLink(link)]).unwrap();
+        assert!(content[0].contains("The plan"), "{:?}", content);
     }
 
     #[test]

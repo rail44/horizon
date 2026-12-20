@@ -62,7 +62,7 @@ fn a_model_pair_names_a_provider_and_a_model() {
     .unwrap();
     assert_eq!(
         config.resolved_default_model(),
-        Ok(ResolvedModelPair {
+        Ok(&RawModelPair {
             provider: "anthropic".into(),
             model: "claude-opus-4-6".into(),
             effort: None,

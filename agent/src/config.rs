@@ -135,32 +135,20 @@ pub struct RawModelPair {
     pub context_window: Option<usize>,
 }
 
-/// A `{ provider, model }` pair that is set and names a model. Whether its
-/// provider is one that is set up is the provider module's to say.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ResolvedModelPair {
-    pub provider: String,
-    pub model: String,
-    /// The pair's `effort`, as written.
-    pub effort: Option<String>,
-    /// The pair's `context_window`, as written.
-    pub context_window: Option<usize>,
-}
-
 impl Config {
     /// The `default_model` pair, or why there is none.
-    pub fn resolved_default_model(&self) -> Result<ResolvedModelPair, String> {
+    pub fn resolved_default_model(&self) -> Result<&RawModelPair, String> {
         resolve_pair(DEFAULT_MODEL_KEY, self.default_model.as_ref())
     }
 
     /// The `small_model` pair, or why there is none.
-    pub fn resolved_small_model(&self) -> Result<ResolvedModelPair, String> {
+    pub fn resolved_small_model(&self) -> Result<&RawModelPair, String> {
         resolve_pair(SMALL_MODEL_KEY, self.small_model.as_ref())
     }
 
     /// The `decision_model` pair, or why there is none. Its provider names
     /// a decision endpoint `rad-agent configure` has set up.
-    pub fn resolved_decision_model(&self) -> Result<ResolvedModelPair, String> {
+    pub fn resolved_decision_model(&self) -> Result<&RawModelPair, String> {
         resolve_pair(DECISION_MODEL_KEY, self.decision_model.as_ref())
     }
 }
@@ -185,9 +173,10 @@ fn pair_consequence(key: &str) -> &'static str {
     }
 }
 
-/// One `{ provider, model }` pair, set and naming a provider and a model.
-/// The error names `key` and what runs instead.
-fn resolve_pair(key: &str, pair: Option<&RawModelPair>) -> Result<ResolvedModelPair, String> {
+/// One `{ provider, model }` pair, set and naming a provider and a model,
+/// as the file writes it. Whether its provider is one that is set up is the
+/// provider module's to say. The error names `key` and what runs instead.
+fn resolve_pair<'a>(key: &str, pair: Option<&'a RawModelPair>) -> Result<&'a RawModelPair, String> {
     let consequence = pair_consequence(key);
     let pair = pair.ok_or_else(|| {
         format!(
@@ -200,12 +189,7 @@ fn resolve_pair(key: &str, pair: Option<&RawModelPair>) -> Result<ResolvedModelP
     if pair.model.is_empty() {
         return Err(format!("{key}: has no model id — {consequence}"));
     }
-    Ok(ResolvedModelPair {
-        provider: pair.provider.clone(),
-        model: pair.model.clone(),
-        effort: pair.effort.clone(),
-        context_window: pair.context_window,
-    })
+    Ok(pair)
 }
 
 /// Deserializes a `{ provider, model }` pair leniently: a value that is

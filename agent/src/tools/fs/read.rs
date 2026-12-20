@@ -35,12 +35,8 @@ pub(in crate::tools) fn execute(
         Err(cause) => return error(format!("cannot read `{path_arg}` as UTF-8 text: {cause}")),
     };
     let mut output = render(&content, input);
-    place.reached(&resolved);
-    if let Ok(mtime) = metadata.modified() {
-        place.record_mtime(resolved, mtime);
-    }
     output.path = path_arg.into();
-    output.content_version = super::super::place::content_version(&metadata);
+    output.content_version = super::record_with(place, &resolved, &metadata);
     Response::succeeded(output)
 }
 

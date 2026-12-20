@@ -352,7 +352,7 @@ impl Source {
         );
         Read {
             configuration,
-            keys_in_file: keys::in_file(&self.home, &setup),
+            keys_in_file: keys.file().is_some(),
             keys: asked.present(),
             unread: asked.unread(),
         }
@@ -373,7 +373,7 @@ impl Source {
         let configuration = self.build(&config, &setup, Ok(set_up), &asked);
         Ok(Read {
             configuration,
-            keys_in_file: keys::in_file(&self.home, &setup),
+            keys_in_file: keys.file().is_some(),
             keys: asked.present(),
             unread: asked.unread(),
         })

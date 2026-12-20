@@ -56,12 +56,22 @@ fn check_staleness(place: &Place, resolved: &Path, display_path: &str) -> Result
 
 /// Records `resolved`'s version as the session now knows it; the version.
 fn record(place: &super::Working, resolved: &Path) -> Option<String> {
-    place.reached(resolved);
     let metadata = std::fs::metadata(resolved).ok()?;
+    record_with(place, resolved, &metadata)
+}
+
+/// Records `resolved`'s version, from the `metadata` it was statted with, as
+/// the session now knows it; the version.
+fn record_with(
+    place: &super::Working,
+    resolved: &Path,
+    metadata: &std::fs::Metadata,
+) -> Option<String> {
+    place.reached(resolved);
     if let Ok(mtime) = metadata.modified() {
         place.record_mtime(resolved.to_path_buf(), mtime);
     }
-    super::place::content_version(&metadata)
+    super::place::content_version(metadata)
 }
 
 /// Records, from what earlier calls answered, the version each file was at

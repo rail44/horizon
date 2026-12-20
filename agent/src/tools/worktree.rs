@@ -257,9 +257,7 @@ pub(crate) fn resume(entered: &Entered, started_in: &Path) -> Resumed {
         root: started_in.to_path_buf(),
         why,
     };
-    let Some(toplevel) =
-        (entered.worktree.ancestors()).find(|ancestor| ancestor.join(".git").is_dir())
-    else {
+    let Some(toplevel) = toplevel(&entered.worktree) else {
         return elsewhere("the repository of the worktree is gone".to_string());
     };
     let branch_ref = format!("refs/heads/{}", entered.branch);
@@ -275,10 +273,7 @@ pub(crate) fn resume(entered: &Entered, started_in: &Path) -> Resumed {
     }
     // A session below the top level goes on in the same directory of the
     // worktree, when it has one.
-    let within = (entered.root.strip_prefix(&entered.worktree).ok())
-        .filter(|within| !within.as_os_str().is_empty())
-        .map(|within| entered.worktree.join(within))
-        .filter(|below| below.is_dir());
+    let within = within(&entered.root, &entered.worktree, &entered.worktree);
     Resumed::Recreated {
         root: within.unwrap_or_else(|| entered.worktree.clone()),
     }
@@ -390,10 +385,7 @@ pub(crate) fn enter(root: &Path) -> Result<Entered, String> {
     let copied = copy_included(&toplevel, &worktree);
     // A session below the top level goes on in the same directory of the
     // worktree, when it has one.
-    let within = (root.strip_prefix(&toplevel).ok())
-        .filter(|within| !within.as_os_str().is_empty())
-        .map(|within| worktree.join(within))
-        .filter(|below| below.is_dir());
+    let within = within(root, &toplevel, &worktree);
     Ok(Entered {
         root: within.unwrap_or_else(|| worktree.clone()),
         worktree,
@@ -430,9 +422,8 @@ pub(crate) fn remove_if_clean(entered: &Entered) -> Result<Cleanup, String> {
             worktree.display()
         ));
     }
-    let toplevel = (worktree.ancestors())
-        .find(|ancestor| ancestor.join(".git").is_dir())
-        .ok_or_else(|| "the repository of the worktree is gone".to_string())?;
+    let toplevel =
+        toplevel(worktree).ok_or_else(|| "the repository of the worktree is gone".to_string())?;
     let head = git(worktree, &["rev-parse", "HEAD"])?;
     let path = worktree.to_string_lossy();
     git(toplevel, &["worktree", "remove", &path])?;
@@ -441,6 +432,21 @@ pub(crate) fn remove_if_clean(entered: &Entered) -> Result<Cleanup, String> {
     }
     git(toplevel, &["branch", "-D", &entered.branch])?;
     Ok(Cleanup::WorktreeAndBranch)
+}
+
+/// The top level of the repository `dir` is in: the nearest directory from
+/// `dir` upwards whose `.git` is a directory.
+fn toplevel(dir: &Path) -> Option<&Path> {
+    (dir.ancestors()).find(|ancestor| ancestor.join(".git").is_dir())
+}
+
+/// `root`'s path below `from`, placed under `to`, when `root` is below
+/// `from` and `to` has that directory.
+fn within(root: &Path, from: &Path, to: &Path) -> Option<PathBuf> {
+    (root.strip_prefix(from).ok())
+        .filter(|within| !within.as_os_str().is_empty())
+        .map(|within| to.join(within))
+        .filter(|below| below.is_dir())
 }
 
 /// Keeps the worktrees out of the repository's status, unless something

@@ -196,15 +196,15 @@ impl Models {
         }
         let small = (config.resolved_small_model().ok())
             .map(|small| Choice {
-                provider: small.provider,
-                model: small.model,
+                provider: small.provider.clone(),
+                model: small.model.clone(),
             })
             .filter(|small| (reached.iter()).any(|at| at.known.name == small.provider));
         Ok(Self {
             reached,
             default: Choice {
-                provider: pair.provider,
-                model: pair.model,
+                provider: pair.provider.clone(),
+                model: pair.model.clone(),
             },
             small,
             default_effort: pair.effort.as_deref().and_then(effort_of_word),

@@ -19,6 +19,18 @@ pub(crate) struct Grants {
     pub(crate) domains: Vec<String>,
 }
 
+impl Grants {
+    /// The same grants with each tree as the file system resolves it.
+    fn canonicalized(self) -> Self {
+        Self {
+            trees: (self.trees.into_iter())
+                .map(|tree| tree.canonicalize().unwrap_or(tree))
+                .collect(),
+            domains: self.domains,
+        }
+    }
+}
+
 /// What every session's place is made from: the configured grants, the
 /// sandbox runtime, and where the sessions' temporary directories go.
 #[derive(Clone)]
@@ -97,12 +109,7 @@ impl Place {
         Self {
             primary: super::worktree::checkout(&root) == super::worktree::Checkout::Primary,
             root,
-            grants: Grants {
-                trees: (grants.trees.into_iter())
-                    .map(|tree| tree.canonicalize().unwrap_or(tree))
-                    .collect(),
-                domains: grants.domains,
-            },
+            grants: grants.canonicalized(),
             sandbox,
             temp_dir,
             read: Arc::new(Mutex::default()),
@@ -116,12 +123,7 @@ impl Place {
         Self {
             primary: self.primary,
             root: self.root.clone(),
-            grants: Grants {
-                trees: (grants.trees.into_iter())
-                    .map(|tree| tree.canonicalize().unwrap_or(tree))
-                    .collect(),
-                domains: grants.domains,
-            },
+            grants: grants.canonicalized(),
             sandbox,
             temp_dir: self.temp_dir.clone(),
             read: self.read.clone(),

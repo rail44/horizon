@@ -21,7 +21,7 @@ use oi_kit_agent::operation::Emitter;
 use oi_kit_agent::tool::ToolProvider;
 use oi_kit_provider_types::conversation::message::Message;
 use rmcp::model::{CallToolRequestParams, CallToolResult, ErrorData, Tool};
-use rmcp::schemars::{self, JsonSchema};
+use rmcp::schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -35,7 +35,7 @@ use crate::record::{Entry, Record, Section};
 use crate::task::{self, EXPLORE, GENERAL, Task};
 use crate::titles;
 use crate::tools::jobs::{TASK_TAG, TaskEnding};
-use crate::tools::{HasPlace, output};
+use crate::tools::{HasPlace, output, schema};
 use crate::turn::Loaded;
 
 /// The name of the tool.
@@ -82,13 +82,6 @@ impl Tasks {
             agent,
             configuration,
         }
-    }
-}
-
-fn schema<T: JsonSchema>() -> Arc<serde_json::Map<String, Value>> {
-    match serde_json::to_value(schemars::schema_for!(T)).unwrap_or_default() {
-        Value::Object(map) => Arc::new(map),
-        _ => Arc::default(),
     }
 }
 
