@@ -249,14 +249,6 @@ interface events {
         client-height: s32,
     }
 
-    /// An element's size as laid out.
-    record resize-event {
-        border-width: f32,
-        border-height: f32,
-        content-width: f32,
-        content-height: f32,
-    }
-
     /// What the input method says.
     variant ime-event {
         enabled,
@@ -297,7 +289,6 @@ interface events {
         input(string),
         wheel(wheel-event),
         scroll(scroll-event),
-        resize(resize-event),
         ime(ime-event),
         drag(drag-event),
         /// A focus event, which says nothing but its name.

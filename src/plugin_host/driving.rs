@@ -241,7 +241,9 @@ impl Loaded {
         capture: bool,
         happened: &DomEvent,
     ) {
-        let data = payload(happened);
+        let Some(data) = payload(happened) else {
+            return;
+        };
         as_person(PERSONS.contains(&event), || {
             self.dispatch(node, happened.target, event, capture, data)
         });

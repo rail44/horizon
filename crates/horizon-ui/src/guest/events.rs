@@ -6,17 +6,17 @@ use std::str::FromStr;
 
 use blitz_traits::events::{
     BlitzDataTransfer, BlitzDragDataStoreMode, BlitzDragEvent, BlitzFocusEvent, BlitzImeEvent,
-    BlitzInputEvent, BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, BlitzResizeEvent,
-    BlitzScrollEvent, BlitzWheelDelta, BlitzWheelEvent, BlitzWheelPhase, BlitzWheelSource,
-    DomEvent, DomEventData, EventDispatchSource, KeyState, MouseEventButton, MouseEventButtons,
-    Point, PointerCoords, PointerDetails,
+    BlitzInputEvent, BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, BlitzScrollEvent,
+    BlitzWheelDelta, BlitzWheelEvent, BlitzWheelPhase, BlitzWheelSource, DomEvent, DomEventData,
+    EventDispatchSource, KeyState, MouseEventButton, MouseEventButtons, Point, PointerCoords,
+    PointerDetails,
 };
 use blitz_traits::node_id::NodeId;
 use keyboard_types::{Code, Key, Location, Modifiers, NamedKey};
 
 use super::bindings::exports::horizon::ui::events::{
-    Coords, DragEvent, EventData, ImeEvent, KeyEvent, KeyLocation, PointerEvent, ResizeEvent,
-    ScrollEvent, WheelDelta, WheelEvent, WheelPhase, WheelSource,
+    Coords, DragEvent, EventData, ImeEvent, KeyEvent, KeyLocation, PointerEvent, ScrollEvent,
+    WheelDelta, WheelEvent, WheelPhase, WheelSource,
 };
 
 fn key_event(event: &KeyEvent, state: KeyState) -> BlitzKeyEvent {
@@ -158,15 +158,6 @@ fn scroll_event(scroll: &ScrollEvent) -> BlitzScrollEvent {
     }
 }
 
-fn resize_event(resize: &ResizeEvent) -> BlitzResizeEvent {
-    BlitzResizeEvent {
-        border_box_width: resize.border_width,
-        border_box_height: resize.border_height,
-        content_box_width: resize.content_width,
-        content_box_height: resize.content_height,
-    }
-}
-
 fn ime_event(ime: &ImeEvent) -> BlitzImeEvent {
     match ime {
         ImeEvent::Enabled => BlitzImeEvent::Enabled,
@@ -249,7 +240,6 @@ pub(super) fn dom_event(name: &str, target: NodeId, data: &EventData) -> Option<
         ("wheel", EventData::Wheel(wheel)) => DomEventData::Wheel(wheel_event(wheel)),
         ("scroll", EventData::Scroll(scroll)) => DomEventData::Scroll(scroll_event(scroll)),
         ("scrollend", EventData::Scroll(scroll)) => DomEventData::ScrollEnd(scroll_event(scroll)),
-        ("resize", EventData::Resize(resize)) => DomEventData::Resize(resize_event(resize)),
         ("composition", EventData::Ime(ime)) => DomEventData::Ime(ime_event(ime)),
         (_, EventData::Drag(drag)) => drag_data(name, drag)?,
         (_, EventData::Keybinding(selector)) => {

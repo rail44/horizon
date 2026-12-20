@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use blitz_dom::{BaseDocument, LocalName, NodeId, QualName, RestyleHint, ns};
-use blitz_traits::events::{DomEvent, DomEventData};
+use blitz_traits::events::DomEvent;
 use reactive_graph::effect::Effect;
 
 use crate::component::Component;
@@ -379,19 +379,6 @@ impl El {
         self
     }
 
-    /// Runs `handler` with the element's width and height (its border
-    /// box) after the first layout it is in and after each that changed
-    /// them, before the frame is painted: a handler that changes what is
-    /// shown asks for the layout again ([`relayout`](crate::relayout)).
-    pub fn on_resize(self, handler: impl Fn(f32, f32) + 'static) -> Self {
-        with_document(|document| document.observe_resize(self.0));
-        self.on("resize", move |event| {
-            if let DomEventData::Resize(size) = &event.data {
-                handler(size.border_box_width, size.border_box_height);
-            }
-        })
-    }
-
     /// Hands the element's box to the widget `make` makes, which paints
     /// it itself: the place for content the document does not describe (a
     /// terminal's grid). The widget is made again when the element is put
@@ -476,8 +463,8 @@ impl El {
     }
 
     /// The element's size as laid out, width and height, following it as
-    /// it changes (`ResizeObserver`): nothing before it is laid out. What
-    /// changes as it does is laid out again before the frame is painted.
+    /// it changes: nothing before it is laid out. What changes as it does
+    /// is laid out again before the frame is painted.
     pub fn size(self) -> Accessor<Option<(f64, f64)>> {
         let (size, set_size) = crate::reactive::signal(None);
         crate::page::each_layout_raw(move |document| {

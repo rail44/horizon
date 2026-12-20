@@ -424,8 +424,8 @@ impl El {
     }
 
     /// The element's size as laid out, width and height, following it as
-    /// it changes (`ResizeObserver`): nothing before it is laid out. What
-    /// changes as it does is laid out again before the frame is painted.
+    /// it changes: nothing before it is laid out. What changes as it does
+    /// is laid out again before the frame is painted.
     pub fn size(self) -> Accessor<Option<(f64, f64)>> {
         state(host::size(id(self)))
     }

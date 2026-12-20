@@ -29,7 +29,6 @@ pub(super) const EVENTS: &[&str] = &[
     "touchcancel",
     "scroll",
     "wheel",
-    "resize",
     "click",
     "contextmenu",
     "dblclick",
@@ -374,8 +373,8 @@ impl<T: Send> super::horizon::ui::document::HostWithStore<T> for HasSelf<State> 
     }
 }
 
-/// What crosses of an event's payload.
-pub(super) fn payload(event: &DomEvent) -> EventData {
+/// What crosses of an event's payload, where anything does.
+pub(super) fn payload(event: &DomEvent) -> Option<EventData> {
     use horizon_ui::blitz_traits::events::{
         BlitzImeEvent, BlitzPointerEvent, BlitzWheelDelta, BlitzWheelPhase, BlitzWheelSource,
         PointerCoords,
@@ -409,7 +408,7 @@ pub(super) fn payload(event: &DomEvent) -> EventData {
         })
     };
     let bytes = |count: usize| u32::try_from(count).unwrap_or(u32::MAX);
-    match &event.data {
+    let data = match &event.data {
         DomEventData::KeyDown(key) | DomEventData::KeyUp(key) | DomEventData::KeyPress(key) => {
             let (named, character) = match &key.key {
                 Key::Named(named) => (Some(named.to_string()), None),
@@ -487,12 +486,9 @@ pub(super) fn payload(event: &DomEvent) -> EventData {
                 client_height: scroll.client_height,
             })
         }
-        DomEventData::Resize(resize) => EventData::Resize(dispatched::ResizeEvent {
-            border_width: resize.border_box_width,
-            border_height: resize.border_box_height,
-            content_width: resize.content_box_width,
-            content_height: resize.content_box_height,
-        }),
+        // (No node is observed for its size, so blitz-dom's resize event
+        // reaches no listener, and nothing of it crosses.)
+        DomEventData::Resize(_) => return None,
         DomEventData::Ime(ime) => EventData::Ime(match ime {
             BlitzImeEvent::Enabled => dispatched::ImeEvent::Enabled,
             BlitzImeEvent::Preedit(text, cursor) => dispatched::ImeEvent::Preedit((
@@ -537,5 +533,6 @@ pub(super) fn payload(event: &DomEvent) -> EventData {
         DomEventData::AppleStandardKeybinding(selector) => {
             EventData::Keybinding(selector.to_string())
         }
-    }
+    };
+    Some(data)
 }

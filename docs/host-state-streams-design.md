@@ -29,7 +29,7 @@ first draws, without relying on when a read is answered.
 
 **An event** carries all of what happened: `event-data` has a case for
 every event the layer dispatches (the pointer's family, the wheel,
-scroll, resize, the input method, a drag, a focus event, a platform
+scroll, the input method, a drag, a focus event, a platform
 keybinding), and a plugin may listen for any of them. A pointer's place
 within the element the event is at crosses with it (the DOM's
 `offsetX`), as the wheel's turn and, at a drop, what a drag carries.
