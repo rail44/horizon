@@ -102,10 +102,7 @@ pub fn refresh_interval() -> Duration {
         let mode = view.window.current_monitor()?.current_video_mode()?;
         mode.refresh_rate_millihertz()
     });
-    match millihertz {
-        Some(millihertz) => Duration::from_secs_f64(1000. / millihertz.get() as f64),
-        None => Duration::from_micros(16_667),
-    }
+    horizon::window::every_nth_refresh(millihertz.map(|millihertz| millihertz.get()), 1)
 }
 
 /// Asks for the window to be `width` by `height`, and the size it then

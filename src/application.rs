@@ -58,6 +58,7 @@ use winit::window::{
 };
 
 use crate::momentum::{Momentum, Step};
+use crate::window::every_nth_refresh;
 
 type Renderer = VelloWindowRenderer;
 
@@ -670,11 +671,6 @@ fn animation_interval(millihertz: Option<u32>) -> Duration {
     every_nth_refresh(millihertz, crate::window::animation_every_nth_refresh())
 }
 
-fn every_nth_refresh(millihertz: Option<u32>, every: u32) -> Duration {
-    let millihertz = millihertz.filter(|rate| *rate > 0).unwrap_or(60_000);
-    Duration::from_secs_f64(f64::from(every.max(1)) * 1000. / f64::from(millihertz))
-}
-
 /// The image to ask the clipboard for among the `types` it offers, with
 /// the MIME type it is. None where it offers no image.
 fn offered_image<'a>(types: &[&'a dyn TransferType]) -> Option<(&'a dyn TransferType, String)> {
@@ -1027,7 +1023,7 @@ mod tests {
     fn an_animation_is_drawn_on_every_nth_refresh_of_the_display() {
         use std::time::Duration;
 
-        use super::every_nth_refresh;
+        use crate::window::every_nth_refresh;
 
         let close = |interval: Duration, milliseconds: f64| {
             (interval.as_secs_f64() * 1000. - milliseconds).abs() < 1e-6

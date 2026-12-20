@@ -1049,7 +1049,7 @@ impl Shell {
             return;
         }
         let ended = !reports.exited.is_empty();
-        let now_ms = activity::now_ms();
+        let now_ms = horizon_components::now_ms();
         self.set_model.update(|model| {
             for (session, title) in reports.titles {
                 model.set_session_derived_title(session, title.as_deref());

@@ -7,7 +7,9 @@
 //! no need to fake the transport itself, only the process-level concerns in
 //! [`crate::run`]).
 
-use std::io::{BufRead, Write};
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::path::Path;
 
 use horizon_control::contract::{CONTROL_VERSION, Envelope, EnvelopeBody, Hello, Query, State};
 use horizon_control::wire::{self, WireError};
@@ -67,6 +69,23 @@ impl From<WireError> for ClientError {
     }
 }
 
+/// Why [`Connection::connect`] gave no handshaken connection: the socket
+/// could not be connected to, or the handshake failed.
+#[derive(Debug)]
+pub enum ConnectError {
+    Connect(std::io::Error),
+    Handshake(ClientError),
+}
+
+impl std::fmt::Display for ConnectError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ConnectError::Connect(err) => write!(f, "{err}"),
+            ConnectError::Handshake(err) => write!(f, "{err}"),
+        }
+    }
+}
+
 /// A control-plane connection mid-lifecycle: not yet handshaken, or
 /// handshaken and ready for the follow-up requests `horizon-cli` sends per
 /// invocation.
@@ -74,6 +93,17 @@ pub struct Connection<R, W> {
     reader: R,
     writer: W,
     next_id: u64,
+}
+
+impl Connection<BufReader<UnixStream>, UnixStream> {
+    /// A handshaken connection to the control socket at `socket`.
+    pub fn connect(socket: &Path) -> Result<Self, ConnectError> {
+        let stream = UnixStream::connect(socket).map_err(ConnectError::Connect)?;
+        let read = stream.try_clone().map_err(ConnectError::Connect)?;
+        let mut connection = Self::new(BufReader::new(read), stream);
+        connection.handshake().map_err(ConnectError::Handshake)?;
+        Ok(connection)
+    }
 }
 
 impl<R: BufRead, W: Write> Connection<R, W> {

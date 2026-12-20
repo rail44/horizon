@@ -110,14 +110,9 @@ fn open_with(path: &Path, arguments: &[&str], read_first: bool, limits: Limits) 
     // The component is compiled off this thread.
     opened.app.run_effects();
     if read_first {
-        let started = Instant::now();
-        while !arrived.0.load(Ordering::Acquire) {
-            assert!(
-                started.elapsed() < Duration::from_secs(10),
-                "the component never came back"
-            );
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        opened.until("the component came back", || {
+            arrived.0.load(Ordering::Acquire)
+        });
     }
     opened.until("the extension", || !opened.all("shown").is_empty());
     opened

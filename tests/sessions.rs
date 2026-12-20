@@ -286,8 +286,7 @@ fn make(opened: &Opened, places: &Places) -> Made {
     let (waiting, working) = (SessionId::new(), SessionId::new());
     let (finished, resting) = (SessionId::new(), SessionId::new());
     let (letters, notes) = (places.letters.clone(), places.notes.clone());
-    let now = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH))
-        .map_or(0, |since| since.as_millis() as u64);
+    let now = horizon_components::now_ms();
     opened.shell.set_model.update(move |model| {
         model.set_session_derived_title(first, Some("shell"));
         model.set_session_directory(first, letters.clone());

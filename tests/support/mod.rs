@@ -55,6 +55,31 @@ pub fn name_agent(config: &mut horizon_config::RawConfig, name: &str, entry: &st
     (agents.as_table_mut().expect("a table")).insert(name.to_string(), toml::Value::Table(entry));
 }
 
+/// A project directory `scratch`'s own, a git repository, with a data home
+/// of the test's own beside it (`scratch.path().join("data")`): the shell
+/// lends the extension what is in it, and tells it where that is.
+#[allow(dead_code, reason = "each test file uses what it needs of it")]
+pub fn git_project(scratch: &tempfile::TempDir) -> PathBuf {
+    let project = scratch.path().join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    // (Git's own variables, set where the tests run from a hook of git's,
+    // would name another repository than the one made here.)
+    // SAFETY: nextest runs each test in a process of its own.
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("GIT_") {
+            unsafe { std::env::remove_var(name) };
+        }
+    }
+    unsafe { std::env::set_var("HORIZON_DATA_HOME", scratch.path().join("data")) };
+    let made = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&project)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    project
+}
+
 /// The shell's view on a page `width` by `height`, over `opening`, each of
 /// its terminals a shell on a PTY of its own ([`shell`]): the page, the
 /// shell, and the element the view returned.

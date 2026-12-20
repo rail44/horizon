@@ -4,8 +4,6 @@
 //! starts one, in the directory the agent session works in. Each command
 //! waits until the running Horizon answers it, however long that takes.
 
-use std::io::BufReader;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 
 use horizon_control::contract::{EnvelopeBody, Invoke};
@@ -183,12 +181,8 @@ fn invoke(socket: &Path, command: &str, args: Value) -> Result<EnvelopeBody, Str
             socket.display()
         )
     };
-    let stream = UnixStream::connect(socket).map_err(|error| unreached(error.to_string()))?;
-    let read = stream.try_clone().map_err(|error| error.to_string())?;
-    let mut connection = Connection::new(BufReader::new(read), stream);
-    connection
-        .handshake()
-        .map_err(|error| unreached(error.to_string()))?;
+    let mut connection =
+        Connection::connect(socket).map_err(|error| unreached(error.to_string()))?;
     let invoke = Invoke {
         command: command.to_string(),
         args,
@@ -196,10 +190,7 @@ fn invoke(socket: &Path, command: &str, args: Value) -> Result<EnvelopeBody, Str
     let answered = connection
         .send_request(crate::commands::Request::Invoke(invoke))
         .map_err(|error| error.to_string())?;
-    match answered {
-        EnvelopeBody::Error(error) => Err(error.message),
-        answered => Ok(answered),
-    }
+    Ok(answered)
 }
 
 fn unexpected(answered: EnvelopeBody) -> String {
@@ -213,6 +204,7 @@ pub fn socket() -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    use std::io::BufReader;
     use std::os::unix::net::UnixListener;
 
     use horizon_control::contract::{CONTROL_VERSION, Envelope, HelloAck};

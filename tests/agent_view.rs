@@ -2896,10 +2896,7 @@ impl ReadAgain {
         );
         std::assert_matches!(answer, EnvelopeBody::Answered { .. }, "{answer:?}");
         let answered = format!("answer to: {text}");
-        let started = std::time::Instant::now();
-        while !opened.text().contains(&answered) && started.elapsed() < Duration::from_secs(10) {
-            opened.settle();
-        }
+        opened.until("the answer", || opened.text().contains(&answered));
         let shown = opened.text();
         assert!(
             shown.contains(&answered) && !shown.contains("no agent has the session"),

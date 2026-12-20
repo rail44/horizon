@@ -100,28 +100,9 @@ fn open(items: Vec<Item>, width: u32) -> Opened {
 /// [`open`], the shell read from `config`.
 fn open_in(items: Vec<Item>, width: u32, config: horizon_config::RawConfig) -> Opened {
     let scratch = support::scratch();
-    let project = scratch.path().join("project");
-    std::fs::create_dir_all(&project).unwrap();
-    // (Git's own variables, set where the tests run from a hook of git's,
-    // would name another repository than the one made here.)
-    // SAFETY: nextest runs each test in a process of its own.
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("GIT_") {
-            unsafe { std::env::remove_var(name) };
-        }
-    }
-    // A data home of the test's own: the shell lends the extension the
-    // boards in it, and tells it where that is.
-    let data = scratch.path().join("data");
-    unsafe { std::env::set_var("HORIZON_DATA_HOME", &data) };
-    let made = std::process::Command::new("git")
-        .args(["init", "-q"])
-        .current_dir(&project)
-        .status()
-        .unwrap();
-    assert!(made.success());
+    let project = support::git_project(&scratch);
     let root = horizon_project::project_root(&project).expect("the project");
-    let events = horizon_board::events_path_in(&data, &root);
+    let events = horizon_board::events_path_in(&scratch.path().join("data"), &root);
     std::fs::create_dir_all(events.parent().unwrap()).unwrap();
     let written: String = (sample_envelopes(
         (items.into_iter()).map(|item| BoardEvent::ItemStored { id: item.id, item }),
@@ -307,8 +288,7 @@ fn a_tasks_status_is_a_chip() {
 /// A row's age is how long ago its last post was, in the board's form.
 #[test]
 fn a_rows_age_is_shown_as_it_was_written() {
-    let now = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH))
-        .map_or(0, |since| since.as_millis() as u64);
+    let now = horizon_components::now_ms();
     let mut items = tasks();
     items[0].comments[0].at = Some(now - 5 * 60_000 - 30_000);
     let opened = list(items);
@@ -574,8 +554,7 @@ fn what_is_shown_of_a_thread_is_read_and_a_long_post_read_folds() {
 /// the band says when the task last moved.
 #[test]
 fn a_posts_age_is_shown_as_it_was_written() {
-    let now = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH))
-        .map_or(0, |since| since.as_millis() as u64);
+    let now = horizon_components::now_ms();
     let at = now - 5 * 60_000 - 30_000;
     let mut items = thread();
     items[0].comments[0].at = Some(at);

@@ -19,7 +19,7 @@ use horizon_ui::El;
 use horizon_workspace::types::{Attention, Doing, HostedActivity};
 use horizon_workspace::{PaneId, PluginPane, SessionId, SessionKind, parse_session_id};
 
-use super::{Shell, Start, activity, plugins};
+use super::{Shell, Start, plugins};
 use crate::provided::{Carried, ProvidedCall};
 use crate::wake::Wake;
 
@@ -268,7 +268,7 @@ impl Shell {
                         .unreachable
                         .borrow_mut()
                         .insert(session);
-                    let now_ms = activity::now_ms();
+                    let now_ms = horizon_components::now_ms();
                     let doing = Some(Doing::Hosted(HostedActivity::unavailable()));
                     shell.set_model.update(|model| {
                         model.set_session_activity(session, doing, Some(error), now_ms);
@@ -414,7 +414,7 @@ impl Shell {
 
     /// What the session list shows of `session`, into the model.
     fn take_in_summary(&self, session: SessionId, summary: Summary) {
-        let now_ms = activity::now_ms();
+        let now_ms = horizon_components::now_ms();
         let doing = Some(Doing::Hosted(HostedActivity {
             state: summary.doing.clone(),
             app: summary.app,

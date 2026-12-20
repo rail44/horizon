@@ -6,6 +6,7 @@
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::task::Waker;
+use std::time::Duration;
 
 use crate::wake::Wake;
 
@@ -41,6 +42,14 @@ pub fn animation_every_nth_refresh() -> u32 {
 pub fn set_animation_every_nth_refresh(every: Option<u32>) {
     let every = every.unwrap_or(ANIMATION_EVERY);
     ANIMATION_EVERY_NTH_REFRESH.store(every, Ordering::Relaxed);
+}
+
+/// How long after a frame the next one is drawn when it is drawn on every
+/// `every`th refresh of a display refreshing at `millihertz`: 60 Hz where
+/// that is not known, and at least every refresh.
+pub fn every_nth_refresh(millihertz: Option<u32>, every: u32) -> Duration {
+    let millihertz = millihertz.filter(|rate| *rate > 0).unwrap_or(60_000);
+    Duration::from_secs_f64(f64::from(every.max(1)) * 1000. / f64::from(millihertz))
 }
 
 /// Who to wake when the window's focus changes.

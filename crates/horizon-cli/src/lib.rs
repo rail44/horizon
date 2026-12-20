@@ -22,8 +22,7 @@ mod flows;
 mod mcp;
 mod output;
 
-use std::io::{BufReader, Read, Write};
-use std::os::unix::net::UnixStream;
+use std::io::{Read, Write};
 
 /// Runs `future` on the one tokio runtime a CLI invocation makes -- a
 /// current-thread one, since the CLI is a plain synchronous process -- or
@@ -157,24 +156,16 @@ pub fn run(
 
     let socket_path = cli::resolve_socket_path(parsed.global.socket.clone(), env_socket);
 
-    let stream = match UnixStream::connect(&socket_path) {
-        Ok(stream) => stream,
-        Err(err) => {
+    let mut conn = match client::Connection::connect(&socket_path) {
+        Ok(conn) => conn,
+        Err(client::ConnectError::Connect(err)) => {
             return error_exit(
                 stderr,
                 format!("failed to connect to {}: {err}", socket_path.display()),
             );
         }
+        Err(client::ConnectError::Handshake(err)) => return error_exit(stderr, err),
     };
-    let writer = match stream.try_clone() {
-        Ok(writer) => writer,
-        Err(err) => return error_exit(stderr, err),
-    };
-    let mut conn = client::Connection::new(BufReader::new(stream), writer);
-
-    if let Err(err) = conn.handshake() {
-        return error_exit(stderr, err);
-    }
 
     let name = commands::external_name(&parsed.subcommand);
     let state = match conn.query_state() {

@@ -1339,13 +1339,7 @@ pub fn own_in(beside: &Path) -> Vec<PathBuf> {
 /// loading is said on stderr. One the configuration names takes the
 /// place of the shell's own of the same name.
 pub fn load_all(files: &[String], own: &[PathBuf]) -> Vec<Arc<Extension>> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let configured = files
-        .iter()
-        .map(|file| match (file.strip_prefix("~/"), &home) {
-            (Some(rest), Some(home)) => home.join(rest),
-            _ => PathBuf::from(file),
-        });
+    let configured = files.iter().map(|file| horizon_config::expand_home(file));
     let mut loaded: Vec<Arc<Extension>> = Vec::new();
     for file in configured.chain(own.iter().cloned()) {
         match Extension::load(&file) {

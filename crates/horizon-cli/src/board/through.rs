@@ -4,9 +4,7 @@
 //! socket (`docs/board-as-extension-design.md`). A write waits until the
 //! running Horizon answers it, however long that takes.
 
-use std::io::BufReader;
-use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use horizon_board::write::{Reply, Request};
 use horizon_board::{Store, StoreError};
@@ -29,18 +27,15 @@ pub fn store_for(dir: &Path, socket: &Path) -> Result<Store, StoreError> {
 /// Hands `request` to the board extension's `write` at `socket`, for
 /// `project`: what it answers, or why it was not written. It waits until
 /// the running Horizon answers.
-fn write_through(socket: &PathBuf, project: &str, request: Request) -> Result<Reply, StoreError> {
+fn write_through(socket: &Path, project: &str, request: Request) -> Result<Reply, StoreError> {
     let unreached = |error: String| {
         StoreError::Io(std::io::Error::other(format!(
             "the board is written by the running Horizon, and none answers at {}: {error}",
             socket.display()
         )))
     };
-    let stream = UnixStream::connect(socket).map_err(|error| unreached(error.to_string()))?;
-    let mut connection = Connection::new(BufReader::new(stream.try_clone()?), stream);
-    connection
-        .handshake()
-        .map_err(|error| unreached(error.to_string()))?;
+    let mut connection =
+        Connection::connect(socket).map_err(|error| unreached(error.to_string()))?;
     let invoke = Invoke {
         command: "plugin-command".to_string(),
         args: serde_json::json!({

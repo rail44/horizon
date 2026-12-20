@@ -55,25 +55,7 @@ fn open_with(width: u32, agent: Option<PathBuf>) -> Opened {
 /// [`open_with`], the shell read from `config`.
 fn open_in(width: u32, agent: Option<PathBuf>, config: horizon_config::RawConfig) -> Opened {
     let scratch = support::scratch();
-    let project = scratch.path().join("project");
-    std::fs::create_dir_all(&project).unwrap();
-    // (Git's own variables, set where the tests run from a hook of git's,
-    // would name another repository than the one made here.)
-    // SAFETY: nextest runs each test in a process of its own.
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("GIT_") {
-            unsafe { std::env::remove_var(name) };
-        }
-    }
-    // A data home of the test's own: the shell lends the extension the
-    // wiki in it, and tells it where that is.
-    unsafe { std::env::set_var("HORIZON_DATA_HOME", scratch.path().join("data")) };
-    let made = std::process::Command::new("git")
-        .args(["init", "-q"])
-        .current_dir(&project)
-        .status()
-        .unwrap();
-    assert!(made.success());
+    let project = support::git_project(&scratch);
     let store = Store::for_dir(&project).expect("the project's wiki");
     store.write_page("sandbox", PAGE).unwrap();
     store
@@ -337,8 +319,7 @@ fn a_posts_age_is_shown_as_it_was_written() {
     opened.a_thread_on_helper();
     let page = horizon_wiki::page::page_id(&opened.store.read_page("sandbox").unwrap()).unwrap();
     let root = opened.threads()[0].root.id.clone();
-    let now = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH))
-        .map_or(0, |since| since.as_millis() as u64);
+    let now = horizon_components::now_ms();
     let mut reply = Annotation::reply(
         &root,
         Agent::session(uuid::Uuid::new_v4()),
