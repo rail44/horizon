@@ -13,12 +13,5 @@ pub(super) async fn connect_to_stub_retrying(
     socket_path: &std::path::Path,
     _control_socket: &std::path::Path,
 ) -> Result<tokio::net::UnixStream, String> {
-    let mut delay = std::time::Duration::from_millis(50);
-    loop {
-        match tokio::net::UnixStream::connect(socket_path).await {
-            Ok(stream) => return Ok(stream),
-            Err(_) => tokio::time::sleep(delay).await,
-        }
-        delay = (delay * 2).min(std::time::Duration::from_secs(1));
-    }
+    Ok(horizon_wire::spawn::connect_retrying(socket_path).await)
 }

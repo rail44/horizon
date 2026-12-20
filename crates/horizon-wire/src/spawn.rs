@@ -21,11 +21,33 @@ use std::time::Duration;
 
 use tokio::net::UnixStream;
 
-/// Starting delay for the connect retry loop's exponential backoff
-/// (doubling, capped at 1s -- see [`connect_or_spawn_daemon`]). A daemon
-/// binds its socket as its first action, so a freshly spawned one accepts
-/// a `connect` within milliseconds.
-const RETRY_DELAY: Duration = Duration::from_millis(50);
+/// The connect retry loops' exponential backoff: 50 ms, doubling, capped
+/// at 1 s. A daemon binds its socket as its first action, so a freshly
+/// spawned one accepts a `connect` within milliseconds.
+#[derive(Clone, Debug)]
+pub struct Backoff(Duration);
+
+impl Backoff {
+    const START: Duration = Duration::from_millis(50);
+    const CAP: Duration = Duration::from_secs(1);
+
+    pub fn new() -> Self {
+        Self(Self::START)
+    }
+
+    /// The delay to sleep now, doubling what the next call gives.
+    pub fn next_delay(&mut self) -> Duration {
+        let delay = self.0;
+        self.0 = (self.0 * 2).min(Self::CAP);
+        delay
+    }
+}
+
+impl Default for Backoff {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 /// The binary name `horizon-terminald` is spawned as/looked up as -- see
 /// [`resolve_daemon_binary`].
@@ -56,14 +78,19 @@ async fn connect_or_spawn_daemon(
         return Ok(stream);
     }
     spawn_daemon(socket_path, control_socket, binary_name)?;
+    Ok(connect_retrying(socket_path).await)
+}
 
-    let mut delay = RETRY_DELAY;
+/// Connects to `socket_path`, retrying with [`Backoff`] until a listener
+/// accepts. Never spawns a daemon: the caller decides whether starting one
+/// is allowed.
+pub async fn connect_retrying(socket_path: &Path) -> UnixStream {
+    let mut backoff = Backoff::new();
     loop {
-        match UnixStream::connect(socket_path).await {
-            Ok(stream) => return Ok(stream),
-            Err(_) => tokio::time::sleep(delay).await,
+        if let Ok(stream) = UnixStream::connect(socket_path).await {
+            return stream;
         }
-        delay = (delay * 2).min(Duration::from_secs(1));
+        tokio::time::sleep(backoff.next_delay()).await;
     }
 }
 

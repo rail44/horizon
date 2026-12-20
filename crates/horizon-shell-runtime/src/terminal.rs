@@ -15,6 +15,7 @@ use horizon_terminal_core::wire::{
     TerminalAttachment, TerminalHub as _, TerminalHubClient, terminal_client_hello,
 };
 use horizon_terminal_core::{TerminalCommand, TerminalSpawnSpec, TerminalSummary, TerminalUpdate};
+use horizon_wire::spawn::Backoff;
 use horizon_wire::{DecodeSkipLog, HubError, WireCodec};
 use remoc::rtc::Client as _;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -22,8 +23,8 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use uuid::Uuid;
 
 use super::common::{
-    ConnTask, Connected, EstablishError, OP_TIMEOUT, RuntimeControl, SILENCE_MISMATCH_THRESHOLD,
-    StreamEnd, Timeouts, connect_hub, establish_for_drain, wait_until_refusing, with_deadline,
+    ConnTask, Connected, OP_TIMEOUT, RuntimeControl, SILENCE_MISMATCH_THRESHOLD, StreamEnd,
+    Timeouts, connect_hub, establish_for_drain, wait_until_refusing, with_deadline,
 };
 use super::connection::connect_or_spawn_terminald_retrying;
 use super::routing::{RouteKey, TerminalRoutes};
@@ -111,7 +112,7 @@ pub(super) fn spawn(
         };
         runtime.block_on(async {
             let mut recovery = Recovery::None;
-            let mut retry_delay = Duration::from_millis(50);
+            let mut backoff = Backoff::new();
             let mut consecutive_silences: u32 = 0;
             loop {
                 let stream = tokio::select! {
@@ -134,13 +135,12 @@ pub(super) fn spawn(
                         consecutive_silences = 0;
                         eprintln!("horizon-terminald hello transport failed, retrying: {message}");
                         tokio::select! {
-                            _ = tokio::time::sleep(retry_delay) => {}
+                            _ = tokio::time::sleep(backoff.next_delay()) => {}
                             _ = control.cancelled() => {
                                 routes.connection_failed("terminald runtime stopped".to_string());
                                 break;
                             }
                         }
-                        retry_delay = (retry_delay * 2).min(Duration::from_secs(1));
                         continue;
                     }
                     StreamEnd::Silence { message } => {
@@ -152,7 +152,7 @@ pub(super) fn spawn(
                                  mismatch recovery): {message}"
                             );
                             tokio::select! {
-                                _ = tokio::time::sleep(retry_delay) => {}
+                                _ = tokio::time::sleep(backoff.next_delay()) => {}
                                 _ = control.cancelled() => {
                                     routes.connection_failed(
                                         "terminald runtime stopped".to_string(),
@@ -160,7 +160,6 @@ pub(super) fn spawn(
                                     break;
                                 }
                             }
-                            retry_delay = (retry_delay * 2).min(Duration::from_secs(1));
                             continue;
                         }
                         consecutive_silences = 0;
@@ -336,7 +335,7 @@ where
     };
     let (hub, conn_task, hands_over) = match established {
         Ok(established) => established,
-        Err(error) => return error.into(),
+        Err(error) => return error,
     };
     control.mark_established();
 
@@ -376,7 +375,7 @@ type EstablishedParts = (TerminalHubClient<WireCodec>, ConnTask, bool);
 /// the error names the peer build and suggests `Reload Terminal Runtime`.
 /// The probe cannot detect skew confined to other message types. Live attachment
 /// channels skip individual decode failures and rate-limit their logs.
-async fn establish<S>(stream: S, timeout: Duration) -> Result<EstablishedParts, EstablishError>
+async fn establish<S>(stream: S, timeout: Duration) -> Result<EstablishedParts, StreamEnd>
 where
     S: AsyncRead + AsyncWrite + Send + Sync + Unpin + 'static,
 {
@@ -392,27 +391,27 @@ where
         Ok(Ok(hello)) => hello,
         Ok(Err(error @ HubError::IncompatibleVersion { .. })) => {
             conn_task.abort();
-            return Err(EstablishError::Rejected(format!(
-                "terminald rejected the handshake: {error}"
-            )));
+            return Err(StreamEnd::VersionRejected {
+                message: format!("terminald rejected the handshake: {error}"),
+            });
         }
         Ok(Err(error @ HubError::Call(_))) => {
             conn_task.abort();
-            return Err(EstablishError::Transient(format!(
-                "the connection dropped during hello: {error}"
-            )));
+            return Err(StreamEnd::PreHelloTransport {
+                message: format!("the connection dropped during hello: {error}"),
+            });
         }
         Ok(Err(error)) => {
             conn_task.abort();
-            return Err(EstablishError::Fatal(format!(
+            return Err(StreamEnd::Fatal(format!(
                 "terminald answered hello with an unexpected error: {error}"
             )));
         }
         Err(_elapsed) => {
             conn_task.abort();
-            return Err(EstablishError::Silence(format!(
-                "terminald did not answer hello within {timeout:?}"
-            )));
+            return Err(StreamEnd::Silence {
+                message: format!("terminald did not answer hello within {timeout:?}"),
+            });
         }
     };
 
@@ -428,11 +427,13 @@ where
             .is_ok();
         conn_task.abort();
         if link_lost {
-            return Err(EstablishError::Transient(format!(
-                "terminald dropped the connection right after hello: {probe_error}"
-            )));
+            return Err(StreamEnd::PreHelloTransport {
+                message: format!(
+                    "terminald dropped the connection right after hello: {probe_error}"
+                ),
+            });
         }
-        return Err(EstablishError::Fatal(format!(
+        return Err(StreamEnd::Fatal(format!(
             "horizon-terminald ({}) answered hello but not the first call after it \
              ({probe_error}) -- this build cannot talk to that daemon below the negotiated \
              protocol version; refusing to continue. Fix: {SKEW_REMEDY}",

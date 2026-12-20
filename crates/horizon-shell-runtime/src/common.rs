@@ -123,18 +123,6 @@ impl RuntimeControl {
     }
 }
 
-pub(super) enum EstablishError {
-    /// See [`StreamEnd::PreHelloTransport`].
-    Transient(String),
-    /// See [`StreamEnd::Silence`].
-    Silence(String),
-    /// See [`StreamEnd::GenerationMismatch`] — received non-chmux bytes.
-    Garbage(String),
-    /// The daemon's hub rejected our version range.
-    Rejected(String),
-    Fatal(String),
-}
-
 pub(super) enum StreamEnd {
     /// A transient pre-hello failure — connection drop, IO error, base
     /// channel EOF, or the `hello` call's own transport failure
@@ -175,23 +163,6 @@ pub(super) enum StreamEnd {
     Dropped,
 }
 
-/// How a failed establishment enters the reconnect loop's vocabulary. The
-/// mapping is one-to-one by construction — [`EstablishError`] is what the
-/// establish legs can fail with, [`StreamEnd`] is what both runtimes'
-/// reconnect loops dispatch on — and each [`EstablishError`] variant's doc
-/// names its counterpart, so the two types must stay in step.
-impl From<EstablishError> for StreamEnd {
-    fn from(error: EstablishError) -> Self {
-        match error {
-            EstablishError::Transient(message) => StreamEnd::PreHelloTransport { message },
-            EstablishError::Silence(message) => StreamEnd::Silence { message },
-            EstablishError::Garbage(message) => StreamEnd::GenerationMismatch { message },
-            EstablishError::Rejected(message) => StreamEnd::VersionRejected { message },
-            EstablishError::Fatal(message) => StreamEnd::Fatal(message),
-        }
-    }
-}
-
 /// Classifies a failed `Connect::io`: framing/protocol violations are
 /// positive "the peer is not speaking chmux" evidence (measured: a JSONL
 /// line read as a chmux length prefix fails instantly with a
@@ -201,7 +172,7 @@ impl From<EstablishError> for StreamEnd {
 pub(super) fn classify_connect_error(
     daemon: &str,
     error: &remoc::ConnectError<std::io::Error, std::io::Error>,
-) -> EstablishError {
+) -> StreamEnd {
     use remoc::chmux::ChMuxError;
     let garbage = match error {
         remoc::ConnectError::ChMux(ChMuxError::Protocol(_)) => true,
@@ -211,11 +182,15 @@ pub(super) fn classify_connect_error(
         _ => false,
     };
     if garbage {
-        EstablishError::Garbage(format!(
-            "{daemon} sent bytes that are not remoc/chmux (likely a stale daemon binary): {error}"
-        ))
+        StreamEnd::GenerationMismatch {
+            message: format!(
+                "{daemon} sent bytes that are not remoc/chmux (likely a stale daemon binary): {error}"
+            ),
+        }
     } else {
-        EstablishError::Transient(format!("remoc connect to {daemon} failed: {error}"))
+        StreamEnd::PreHelloTransport {
+            message: format!("remoc connect to {daemon} failed: {error}"),
+        }
     }
 }
 
@@ -254,7 +229,7 @@ pub(super) async fn connect_hub<S, C>(
     stream: S,
     daemon: &str,
     timeout: Duration,
-) -> Result<Connected<C>, EstablishError>
+) -> Result<Connected<C>, StreamEnd>
 where
     S: AsyncRead + AsyncWrite + Send + Sync + Unpin + 'static,
     C: RemoteSend + rtc::Client,
@@ -268,9 +243,9 @@ where
         Ok(Ok(connected)) => connected,
         Ok(Err(error)) => return Err(classify_connect_error(daemon, &error)),
         Err(_elapsed) => {
-            return Err(EstablishError::Silence(format!(
-                "{daemon} sent no remoc handshake within {timeout:?}"
-            )));
+            return Err(StreamEnd::Silence {
+                message: format!("{daemon} sent no remoc handshake within {timeout:?}"),
+            });
         }
     };
     let conn_task = tokio::spawn(conn);
@@ -282,15 +257,17 @@ where
         // generation signal. Transient.
         Ok(Ok(None)) | Ok(Err(_)) => {
             conn_task.abort();
-            return Err(EstablishError::Transient(format!(
-                "{daemon} closed the connection before handing over its hub client"
-            )));
+            return Err(StreamEnd::PreHelloTransport {
+                message: format!(
+                    "{daemon} closed the connection before handing over its hub client"
+                ),
+            });
         }
         Err(_elapsed) => {
             conn_task.abort();
-            return Err(EstablishError::Silence(format!(
-                "{daemon} handed over no hub client within {timeout:?}"
-            )));
+            return Err(StreamEnd::Silence {
+                message: format!("{daemon} handed over no hub client within {timeout:?}"),
+            });
         }
     };
 
