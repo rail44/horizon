@@ -20,7 +20,8 @@ use horizon_ui::keys::Key;
 use crate::views::{Elements, Job, Source, follow, keyed, tone, unread_chip, write_refusal};
 use horizon_components::markdown::{Headings, render};
 use horizon_components::{
-    Button, ButtonKind, Chip, Clock, Field, Notice, NoticeTone, Prompt, Tone, age_sentence, now_ms,
+    Button, ButtonKind, Chip, Clock, Field, Notice, NoticeTone, Prompt, Rows, Tone, age_sentence,
+    now_ms,
 };
 
 /// How many cells wide a post is taken to be when deciding whether to
@@ -725,6 +726,7 @@ fn band(state: BoardThread, on_command: Callback<ThreadCommand>) -> El {
         on_input: Some(Callback::new(move |typed| {
             on_command.run(ThreadCommand::TypeStatus(typed))
         })),
+        rows: None,
     });
     let line = el("div")
         .class(styles::STATE)
@@ -798,28 +800,19 @@ fn body_and_posts(
 /// Builds the composer: the reply's field, as tall as its lines within its
 /// bounds, and the hint of the key that sends what is in it.
 fn composer(state: BoardThread, on_command: Callback<ThreadCommand>, reply: El) -> El {
-    // As tall as its lines, within its bounds.
-    let lines = reply.lines();
     el("div")
         .class(styles::COMPOSER)
         .child(Field {
-            input: reply
-                .attr("rows", "2")
-                .attr("style", move || {
-                    let rows = (lines.get().unwrap_or(COMPOSER_MIN_ROWS))
-                        .clamp(COMPOSER_MIN_ROWS, COMPOSER_MAX_ROWS);
-                    format!("height: calc(var(--body-line) * {rows})")
-                })
-                // The field's keys are its own; Shift+Enter is a line.
-                .keys_alone(vec![
-                    Key::new("enter", "send", move || {
-                        on_command.run(ThreadCommand::PostMessage);
-                    }),
-                    Key::when("esc", "leave", move || {
-                        on_command.run(ThreadCommand::LeaveComposer);
-                        false
-                    }),
-                ]),
+            // The field's keys are its own; Shift+Enter is a line.
+            input: reply.keys_alone(vec![
+                Key::new("enter", "send", move || {
+                    on_command.run(ThreadCommand::PostMessage);
+                }),
+                Key::when("esc", "leave", move || {
+                    on_command.run(ThreadCommand::LeaveComposer);
+                    false
+                }),
+            ]),
             prompt: Some(Prompt {
                 text: chrome::WRITE_REPLY.into(),
                 shown: Accessor::from(move || state.typed.with(String::is_empty)),
@@ -828,6 +821,10 @@ fn composer(state: BoardThread, on_command: Callback<ThreadCommand>, reply: El) 
             on_input: Some(Callback::new(move |typed| {
                 on_command.run(ThreadCommand::Type(typed))
             })),
+            rows: Some(Rows {
+                min: COMPOSER_MIN_ROWS,
+                max: COMPOSER_MAX_ROWS,
+            }),
         })
         .child(
             el("div")

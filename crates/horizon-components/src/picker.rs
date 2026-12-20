@@ -152,6 +152,7 @@ impl<T: 'static> Component for Picker<T> {
                     set_query.set(typed);
                     set_chosen.set(0);
                 })),
+                rows: None,
             }))
             .child(PickerList {
                 rows: listed,

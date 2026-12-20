@@ -43,6 +43,7 @@ pub(super) fn composer(state: State) -> El {
                     on_input: Some(horizon_ui::Callback::new(move |typed| {
                         state.set_typed.set(typed)
                     })),
+                    rows: None,
                 }),
         )
         .child(

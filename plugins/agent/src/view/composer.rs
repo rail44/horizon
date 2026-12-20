@@ -8,7 +8,7 @@ use horizon_ui::Accessor;
 use horizon_ui::signal;
 use horizon_ui::{Callback, El, el, prevent_default};
 
-use horizon_components::{FLOATING, Field, PickerList, PickerRow, Prompt};
+use horizon_components::{FLOATING, Field, PickerList, PickerRow, Prompt, Rows};
 use horizon_ui::keys::Key;
 
 use horizon_session_model::agent_display::Ended;
@@ -31,16 +31,8 @@ pub(super) fn composer(
 ) -> El {
     let (chosen, set_chosen) = signal(0usize);
     let (plan_open, set_plan_open) = signal(false);
-    // The field is as tall as its lines, up to a bound; the lines are the
-    // editor's own, so a wrapped line counts.
-    let lines = state.field.lines();
     state
         .field
-        .attr("rows", "1")
-        .attr("style", move || {
-            let rows = lines.get().unwrap_or(1).clamp(1, COMPOSER_MAX_ROWS);
-            format!("height: calc(var(--body-line) * {rows})")
-        })
         // Waiting on an approval with nothing typed, Enter approves it and
         // Escape denies it; otherwise Enter sends what is typed and Escape
         // leaves the field for the view. The bar says which. While the
@@ -147,6 +139,10 @@ pub(super) fn composer(
                     state.set_dismissed.set(false);
                     set_chosen.set(0);
                 })),
+                rows: Some(Rows {
+                    min: 1,
+                    max: COMPOSER_MAX_ROWS,
+                }),
             }))
             .child(
                 el("div")

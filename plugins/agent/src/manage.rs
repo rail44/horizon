@@ -754,6 +754,7 @@ fn header(
         }),
         value: Some(query),
         on_input: Some(Callback::new(move |typed| set_query.set(typed))),
+        rows: None,
     });
     let header = el("div")
         .class(styles::HEADER)

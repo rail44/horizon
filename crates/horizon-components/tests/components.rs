@@ -872,6 +872,7 @@ fn a_field_holds_its_value_and_sets_it_as_it_is_typed_in() {
             prompt: None,
             value: Some(value),
             on_input: Some(Callback::new(move |typed| set_value.set(typed))),
+            rows: None,
         }
         .view()
     });
@@ -900,6 +901,57 @@ fn a_field_holds_its_value_and_sets_it_as_it_is_typed_in() {
     app.run_effects();
     app.resolve();
     assert_eq!(held(), "");
+}
+
+/// A field given its bounds takes the least of them as its `rows`, and is
+/// as tall as its lines between them.
+#[test]
+fn a_field_given_its_rows_grows_with_its_lines() {
+    use horizon_components::Rows;
+
+    let (value, set_value) = signal(String::new());
+    let app = open(move || {
+        Field {
+            input: el("textarea"),
+            prompt: None,
+            value: Some(value),
+            on_input: None,
+            rows: Some(Rows { min: 2, max: 4 }),
+        }
+        .view()
+    });
+    app.run_effects();
+    app.resolve();
+    let input = all(&app, "input")[0];
+    let rows = {
+        let document = app.document();
+        let document = document.borrow();
+        let node = document.get_node(input).unwrap();
+        node.element_data()
+            .unwrap()
+            .attr(horizon_ui::blitz_dom::LocalName::from("rows"))
+            .map(str::to_string)
+    };
+    assert_eq!(rows.as_deref(), Some("2"));
+    let height = || bounds(&app, input).3;
+    // A line's height, as its least of two rows is.
+    let line = height() / 2.;
+    assert!(line > 0., "a line's height");
+    let typed = |lines: usize| {
+        set_value.set(vec!["a line"; lines].join("\n"));
+        app.run_effects();
+        app.resolve();
+        height()
+    };
+    // One line and two are its least; three and four are as tall as they
+    // are; more than the most stays at the most.
+    for (lines, rows) in [(1, 2.), (2, 2.), (3, 3.), (4, 4.), (6, 4.)] {
+        let tall = typed(lines);
+        assert!(
+            (tall - line * rows).abs() < 1.,
+            "{lines} lines: {tall}, {rows} of {line}"
+        );
+    }
 }
 
 /// A Markdown table: its head's cells are head cells, its columns are

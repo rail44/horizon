@@ -57,7 +57,7 @@ pub use card::{CARD, CARD_SENT};
 pub use chip::{Chip, Tone};
 pub use color::{ColorPicker, hex, parse_hex};
 pub use dialog::Dialog;
-pub use field::{Field, Prompt};
+pub use field::{Field, Prompt, Rows};
 pub use floating::FLOATING;
 pub use gallery::gallery;
 pub use icon::{Badge, BadgedIcon, Dot, GivenIcon, Icon};

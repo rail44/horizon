@@ -215,6 +215,7 @@ fn fields() -> El {
                         }),
                         value: None,
                         on_input: None,
+                        rows: None,
                     }
                     .view(),
                 ),
@@ -224,6 +225,7 @@ fn fields() -> El {
                         prompt: None,
                         value: None,
                         on_input: None,
+                        rows: None,
                     }
                     .view(),
                 ),

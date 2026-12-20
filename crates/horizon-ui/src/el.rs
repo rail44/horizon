@@ -493,6 +493,22 @@ impl El {
         size
     }
 
+    /// How many lines a text field's text takes, wrapped ones counted,
+    /// following it as it changes: given as [`El::size`] is.
+    pub fn lines(self) -> Accessor<Option<u32>> {
+        let (lines, set_lines) = crate::reactive::signal(None);
+        crate::page::each_layout_raw(move |document| {
+            let now = (document.get_node(self.0))
+                .and_then(|node| node.element_data()?.text_input_data()?.editor.try_layout())
+                .map(|layout| u32::try_from(layout.len()).unwrap_or(u32::MAX));
+            if lines.with_untracked(|was| *was != now) {
+                set_lines.set(now);
+                crate::frame::relayout();
+            }
+        });
+        lines
+    }
+
     /// Whether the focus is on the element itself (`:focus`), as the
     /// focus events say.
     pub fn has_focus(self) -> Accessor<bool> {

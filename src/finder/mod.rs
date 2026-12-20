@@ -227,6 +227,7 @@ impl Component for Finder {
                             }),
                             value: Some(query),
                             on_input: Some(Callback::new(move |typed| set_query.set(typed))),
+                            rows: None,
                         }
                         .class(styles::QUERY),
                     )

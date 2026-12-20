@@ -11,6 +11,10 @@
 //! the field holds what it says, and tells what is typed
 //! ([`Field::on_input`]), for whoever placed it to hold -- or to empty
 //! once what was typed is sent, say.
+//!
+//! Given its bounds ([`Field::rows`]), the field grows with its lines:
+//! its `rows` is the least it takes, and its height follows how many
+//! lines its text takes (a wrapped line counts), up to the most.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -42,6 +46,15 @@ pub struct Field {
     pub value: Option<Accessor<String>>,
     /// Told what the field holds as it is typed in.
     pub on_input: Option<Callback<String>>,
+    /// How many rows the field grows between as its lines change: `None`
+    /// leaves its rows and its height to the field.
+    pub rows: Option<Rows>,
+}
+
+/// The least and the most rows a field takes as it grows with its lines.
+pub struct Rows {
+    pub min: u32,
+    pub max: u32,
 }
 
 /// What a field says while it is empty.
@@ -54,6 +67,17 @@ pub struct Prompt {
 impl Component for Field {
     fn view(self) -> El {
         let input = self.input;
+        if let Some(Rows { min, max }) = self.rows {
+            // As tall as its lines, within its bounds; the lines are the
+            // editor's own, so a wrapped line counts.
+            let lines = input.lines();
+            input
+                .attr("rows", min.to_string())
+                .style("height", move || {
+                    let rows = lines.get().unwrap_or(min).clamp(min, max);
+                    format!("calc(var(--body-line) * {rows})")
+                });
+        }
         // What the field holds as last typed: a value that is not it is put
         // in the field (putting what was typed in again would move the
         // caret).

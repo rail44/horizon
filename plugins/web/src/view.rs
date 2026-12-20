@@ -119,6 +119,7 @@ pub(crate) fn page(url: String, on_url: Callback<String>) -> El {
             typed_on.set(true);
             set_address.set(now);
         })),
+        rows: None,
     };
     el("div")
         .class(styles::WEB)

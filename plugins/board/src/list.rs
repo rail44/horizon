@@ -775,6 +775,7 @@ fn add_field(state: BoardList, on_command: Callback<ListCommand>, root: El) -> E
         on_input: Some(horizon_ui::Callback::new(move |typed| {
             on_command.run(ListCommand::Type(typed))
         })),
+        rows: None,
     })
 }
 
