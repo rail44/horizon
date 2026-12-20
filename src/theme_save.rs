@@ -9,7 +9,6 @@
 //! `load`/`reload` themselves use, so Save always writes to exactly the
 //! file a restart would read back.
 
-use std::io;
 use std::path::{Path, PathBuf};
 
 use toml_edit::{DocumentMut, Item, TableLike};
@@ -17,38 +16,15 @@ use toml_edit::{DocumentMut, Item, TableLike};
 use horizon_theme::palette::hex;
 use horizon_theme::seed::{HueSlot, Seed};
 
-/// Everything that can go wrong writing the seed back to disk.
-#[derive(Debug)]
-pub enum SaveError {
-    /// No `HORIZON_CONFIG`/`XDG_CONFIG_HOME`/`HOME` to resolve a path from
-    /// -- mirrors `horizon_config::resolved_path()`'s own `None` case.
-    NoConfigPath,
-    Io(io::Error),
-    Parse(toml_edit::TomlError),
-    InvalidTable(&'static str),
-}
-
-impl std::fmt::Display for SaveError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            SaveError::NoConfigPath => {
-                write!(
-                    f,
-                    "no config path could be resolved (no HOME/XDG_CONFIG_HOME set)"
-                )
-            }
-            SaveError::Io(error) => write!(f, "{error}"),
-            SaveError::Parse(error) => write!(f, "could not parse existing config file: {error}"),
-            SaveError::InvalidTable(key) => write!(f, "{key} must be a TOML table"),
-        }
-    }
-}
+use crate::config_document::Stage;
 
 /// Writes `seed` into the resolved config file's seed keys, creating the
 /// file (and its parent directory) if neither exists yet. Returns the path
 /// written to, on success.
-pub fn save(seed: &Seed) -> Result<PathBuf, SaveError> {
-    let path = horizon_config::resolved_path().ok_or(SaveError::NoConfigPath)?;
+pub fn save(seed: &Seed) -> Result<PathBuf, String> {
+    let path = horizon_config::resolved_path().ok_or_else(|| {
+        "no config path could be resolved (no HOME/XDG_CONFIG_HOME set)".to_string()
+    })?;
     save_to_path(seed, &path)?;
     Ok(path)
 }
@@ -56,20 +32,15 @@ pub fn save(seed: &Seed) -> Result<PathBuf, SaveError> {
 /// [`save`]'s write-back logic, factored out so tests can point it at a
 /// temp file instead of depending on `horizon_config::resolved_path`'s
 /// environment-based resolution.
-fn save_to_path(seed: &Seed, path: &Path) -> Result<(), SaveError> {
-    let existing = match std::fs::read_to_string(path) {
-        Ok(contents) => contents,
-        // No file yet -- the common first-save case, not an error: start
-        // from an empty document and let `write_seed` create both tables.
-        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(SaveError::Io(error)),
-    };
-    let mut document: DocumentMut = existing.parse().map_err(SaveError::Parse)?;
-    write_seed(&mut document, seed)?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(SaveError::Io)?;
-    }
-    std::fs::write(path, document.to_string()).map_err(SaveError::Io)
+fn save_to_path(seed: &Seed, path: &Path) -> Result<(), String> {
+    crate::config_document::edit_saying(
+        path,
+        |document| write_seed(document, seed),
+        |stage, error| match stage {
+            Stage::Parse => format!("could not parse existing config file: {error}"),
+            Stage::Read | Stage::Write => error.to_string(),
+        },
+    )
 }
 
 /// Retain existing table syntax and reject scalar or array section values.
@@ -77,16 +48,12 @@ fn table_mut<'a>(
     parent: &'a mut dyn TableLike,
     key: &str,
     name: &'static str,
-) -> Result<&'a mut dyn TableLike, SaveError> {
-    parent
-        .entry(key)
-        .or_insert_with(toml_edit::table)
-        .as_table_like_mut()
-        .ok_or(SaveError::InvalidTable(name))
+) -> Result<&'a mut dyn TableLike, String> {
+    (crate::config_document::table(parent, key)).map_err(|_| format!("{name} must be a TOML table"))
 }
 
 /// Set only the seed's keys, preserving other values, comments and table syntax.
-fn write_seed(document: &mut DocumentMut, seed: &Seed) -> Result<(), SaveError> {
+fn write_seed(document: &mut DocumentMut, seed: &Seed) -> Result<(), String> {
     let theme = table_mut(document.as_table_mut(), "theme", "theme")?;
 
     set_value(

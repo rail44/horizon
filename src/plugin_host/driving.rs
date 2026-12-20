@@ -447,6 +447,36 @@ fn reaching(asks: &Asks) -> Option<Reaching> {
     })
 }
 
+/// Runs the plugin's own tasks, then each job `next` hands out, beside
+/// the others, until `next` says there is no more: `None` from `next` is
+/// the end.
+pub(super) async fn drive(
+    plugin: &Plugin,
+    accessor: &Accessor<State>,
+    mut next: impl FnMut(&mut Context<'_>) -> Poll<Option<Job>>,
+) -> wasmtime::Result<()> {
+    plugin.events().call_tasks(accessor).await?;
+    let mut under_way = futures::stream::FuturesUnordered::new();
+    std::future::poll_fn(|context| {
+        loop {
+            match next(context) {
+                Poll::Ready(Some(job)) => {
+                    under_way.push(job(plugin, accessor));
+                    continue;
+                }
+                Poll::Ready(None) => return Poll::Ready(Ok(())),
+                Poll::Pending => {}
+            }
+            match futures::Stream::poll_next(Pin::new(&mut under_way), context) {
+                Poll::Ready(Some(Err(error))) => return Poll::Ready(Err(error)),
+                Poll::Ready(Some(Ok(()))) => continue,
+                Poll::Ready(None) | Poll::Pending => return Poll::Pending,
+            }
+        }
+    })
+    .await
+}
+
 /// The plugin `compiled` in a store of its own, given `lent` and `asks`,
 /// its tasks started; `wake` wakes the page when its future is to be
 /// polled, and `failed` is told what it said if it traps.
@@ -472,31 +502,25 @@ pub fn instantiate(
     let mut store = Store::new(
         &compiled.engine,
         State {
-            wasi: lent.wasi,
-            table: ResourceTable::new(),
-            http: wasmtime_wasi_http::WasiHttpCtx::new(),
-            requests: super::requests::Requests::new(reaching(&asks), left.clone(), None),
-            left: left.clone(),
-            limits: StoreLimitsBuilder::new().memory_size(limits.memory).build(),
-            owned: Owned::default(),
             theme: (asks.theme.as_ref()).map(|theme| (theme.feed.clone(), theme.path.clone())),
             settings: (asks.settings.as_ref()).map(|settings| settings.feed.clone()),
             sessions: asks.sessions.is_some(),
             modal: asks.modal.is_some(),
             workspace: (asks.workspace.as_ref()).map(|workspace| workspace.feed.clone()),
-            cursored: HashSet::new(),
-            jobs: 0,
-            drawings: 0,
-            drawn: std::collections::HashMap::new(),
-            uses: uses.clone(),
-            held: held.clone(),
-            laid_out: laid_out.clone(),
             agent_program: asks.agent_program.clone(),
             starter: asks.starter.clone(),
             writable: lent.writable.clone(),
             permits: reaching(&asks),
-            background: None,
             background_ended: ended,
+            ..State::new(
+                lent.wasi,
+                super::requests::Requests::new(reaching(&asks), left.clone(), None),
+                left.clone(),
+                StoreLimitsBuilder::new().memory_size(limits.memory).build(),
+                uses.clone(),
+                held.clone(),
+                laid_out.clone(),
+            )
         },
     );
     store.limiter(|state| &mut state.limits);
@@ -524,21 +548,12 @@ pub fn instantiate(
         store
             .run_concurrent(async |accessor| -> wasmtime::Result<()> {
                 // What runs the plugin's own tasks: it comes back, they
-                // go on.
-                plugin.events().call_tasks(accessor).await?;
-                // The calls go on side by side, each taken as it is asked.
-                let mut under_way = futures::stream::FuturesUnordered::new();
-                std::future::poll_fn(|context| {
-                    loop {
-                        if let Poll::Ready(job) = Pin::new(&mut Next(taken.clone())).poll(context) {
-                            under_way.push(job(&plugin, accessor));
-                            continue;
-                        }
-                        match futures::Stream::poll_next(Pin::new(&mut under_way), context) {
-                            Poll::Ready(Some(Err(error))) => return Poll::Ready(Err(error)),
-                            Poll::Ready(Some(Ok(()))) => continue,
-                            Poll::Ready(None) | Poll::Pending => return Poll::Pending,
-                        }
+                // go on. The calls go on side by side, each taken as it is
+                // asked.
+                drive(&plugin, accessor, |context| {
+                    match Pin::new(&mut Next(taken.clone())).poll(context) {
+                        Poll::Ready(job) => Poll::Ready(Some(job)),
+                        Poll::Pending => Poll::Pending,
                     }
                 })
                 .await

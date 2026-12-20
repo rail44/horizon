@@ -3,13 +3,15 @@
 //! pane has the keys. And on every how many refreshes of the display the
 //! window draws a CSS animation (`config.toml`'s `[ui]`).
 
-use std::sync::Mutex;
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::task::Waker;
 
+use crate::wake::Wake;
+
 /// (Without a window, in a test, the page is the one looked at.)
 static ACTIVE: AtomicBool = AtomicBool::new(true);
-static WAKER: Mutex<Option<Waker>> = Mutex::new(None);
+static WAKER: LazyLock<Wake> = LazyLock::new(Wake::default);
 
 pub fn active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
@@ -19,9 +21,7 @@ pub fn active() -> bool {
 /// that what goes by it is brought up to date.
 pub fn set_active(active: bool) {
     ACTIVE.store(active, Ordering::Relaxed);
-    if let Some(waker) = WAKER.lock().unwrap().as_ref() {
-        waker.wake_by_ref();
-    }
+    WAKER.wake();
 }
 
 /// On every how many refreshes of the display a CSS animation is drawn
@@ -45,5 +45,5 @@ pub fn set_animation_every_nth_refresh(every: Option<u32>) {
 
 /// Who to wake when the window's focus changes.
 pub fn set_waker(waker: Waker) {
-    *WAKER.lock().unwrap() = Some(waker);
+    WAKER.set(waker);
 }

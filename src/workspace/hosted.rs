@@ -725,15 +725,7 @@ impl Shell {
 
     /// Makes the panes that show `session` again.
     fn remake_session_panes(&self, session: SessionId) {
-        let panes: Vec<PaneId> = self.model.with_untracked(|model| {
-            (model.all_pane_ids().into_iter())
-                .filter(|pane| model.pane_session_id(*pane) == Some(session))
-                .collect()
-        });
-        if panes.is_empty() {
-            return;
-        }
-        self.remake(&panes);
+        self.remake_panes_where(|model, pane| model.pane_session_id(pane) == Some(session));
     }
 }
 

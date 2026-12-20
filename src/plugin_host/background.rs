@@ -10,6 +10,7 @@
 //! [`CALL_LIMIT`]: it ends with the first instance, its wasm stopped at
 //! the engine's next epoch.
 
+use super::driving::drive;
 use super::*;
 use crate::provided::Serving;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -174,33 +175,22 @@ async fn driven(
     let mut store = Store::new(
         &compiled.engine,
         State {
-            wasi,
-            table: ResourceTable::new(),
-            http: wasmtime_wasi_http::WasiHttpCtx::new(),
-            requests,
-            left,
-            limits: StoreLimitsBuilder::new().memory_size(memory).build(),
-            owned: Owned::default(),
-            theme: None,
-            settings: None,
-            sessions: false,
-            modal: false,
-            workspace: None,
-            cursored: HashSet::new(),
-            drawings: 0,
-            drawn: std::collections::HashMap::new(),
-            // (Its jobs are told apart from the first instance's.)
-            jobs: 1 << 32,
-            uses,
-            held,
-            laid_out: LaidOut::default(),
             agent_program,
             starter,
             writable,
             permits,
+            // (Its jobs are told apart from the first instance's.)
+            jobs: 1 << 32,
             background: Some(waker),
-            // (It has no second instance of its own.)
-            background_ended: tokio::sync::watch::channel(None).1,
+            ..State::new(
+                wasi,
+                requests,
+                left,
+                StoreLimitsBuilder::new().memory_size(memory).build(),
+                uses,
+                held,
+                LaidOut::default(),
+            )
         },
     );
     store.limiter(|state| &mut state.limits);
@@ -215,29 +205,16 @@ async fn driven(
     let serving = Serving::new(exported, page);
     store
         .run_concurrent(async |accessor| -> wasmtime::Result<()> {
-            plugin.events().call_tasks(accessor).await?;
-            let mut under_way = futures::stream::FuturesUnordered::new();
-            std::future::poll_fn(|context| {
-                loop {
-                    match work.poll_recv(context) {
-                        Poll::Ready(Some(Work::Call(call))) => {
-                            under_way.push(serving.call(call)(&plugin, accessor));
-                            continue;
-                        }
-                        Poll::Ready(Some(Work::Release(id))) => {
-                            under_way.push(serving.release(id)(&plugin, accessor));
-                            continue;
-                        }
-                        // (The first instance has gone.)
-                        Poll::Ready(None) => return Poll::Ready(Ok(())),
-                        Poll::Pending => {}
-                    }
-                    match futures::Stream::poll_next(Pin::new(&mut under_way), context) {
-                        Poll::Ready(Some(Err(error))) => return Poll::Ready(Err(error)),
-                        Poll::Ready(Some(Ok(()))) => continue,
-                        Poll::Ready(None) | Poll::Pending => return Poll::Pending,
-                    }
+            drive(&plugin, accessor, |context| match work.poll_recv(context) {
+                Poll::Ready(Some(Work::Call(call))) => {
+                    Poll::Ready(Some(Box::new(serving.call(call)) as Job))
                 }
+                Poll::Ready(Some(Work::Release(id))) => {
+                    Poll::Ready(Some(Box::new(serving.release(id)) as Job))
+                }
+                // (The first instance has gone.)
+                Poll::Ready(None) => Poll::Ready(None),
+                Poll::Pending => Poll::Pending,
             })
             .await
         })

@@ -30,21 +30,6 @@ impl Background {
         });
         Coming(coming)
     }
-
-    /// Has `heard` run on the UI thread with each thing told to what is
-    /// returned, from any thread, for as long as one of those is kept.
-    pub fn listen<T: Send + 'static>(&self, heard: impl Fn(T) + 'static) -> Teller<T> {
-        let (tell, mut told) = tokio::sync::mpsc::unbounded_channel();
-        horizon_ui::spawn(async move {
-            while let Some(said) = told.recv().await {
-                heard(said);
-            }
-        });
-        Teller {
-            tell,
-            wake: self.wake.clone(),
-        }
-    }
 }
 
 /// What work off the UI thread comes back with ([`Background::run`]).
@@ -59,27 +44,5 @@ impl<T> Future for Coming<T> {
             // (Work that panicked: nothing comes.)
             Poll::Ready(Err(_)) | Poll::Pending => Poll::Pending,
         }
-    }
-}
-
-/// Tells the UI thread something from any thread ([`Background::listen`]).
-pub struct Teller<T> {
-    tell: tokio::sync::mpsc::UnboundedSender<T>,
-    wake: Wake,
-}
-
-impl<T> Clone for Teller<T> {
-    fn clone(&self) -> Self {
-        Self {
-            tell: self.tell.clone(),
-            wake: self.wake.clone(),
-        }
-    }
-}
-
-impl<T: Send> Teller<T> {
-    pub fn tell(&self, said: T) {
-        let _ = self.tell.send(said);
-        self.wake.wake();
     }
 }

@@ -47,7 +47,6 @@ pub(super) const PREVIEW: &str = PreviewPlugin::NAME;
 /// What a pane keeps of the plugin it shows.
 #[derive(Clone)]
 pub(super) struct Shown {
-    pub plugin: &'static str,
     run: Rc<dyn Fn(&str) -> bool>,
     /// The commands the view declares in its document.
     declared: Accessor<Vec<Declared>>,
@@ -55,9 +54,8 @@ pub(super) struct Shown {
 
 impl Shown {
     /// What a pane keeps of a plugin that could not be shown.
-    fn none(plugin: &'static str) -> Self {
+    fn none() -> Self {
         Self {
-            plugin,
             run: Rc::new(|_: &str| false),
             declared: Accessor::value(Vec::new()),
         }
@@ -68,7 +66,6 @@ impl Shown {
     /// commands with the elements that declare them, which `run_at`
     /// carries one out at. The title is the one the view says now.
     pub(super) fn of_document(
-        plugin: &'static str,
         root: El,
         run_at: impl Fn(El, &str) -> bool + 'static,
     ) -> (Self, Accessor<Option<String>>) {
@@ -85,7 +82,6 @@ impl Shown {
             }
         });
         let shown = Self {
-            plugin,
             run: Rc::new(move |command: &str| {
                 let at = declared.with_untracked(|declared| {
                     (declared.iter())
@@ -107,8 +103,8 @@ impl Shown {
 
     /// What a pane keeps of a built-in view under `root` that says its
     /// commands in its document, carried out in the shell.
-    pub(super) fn built_in(plugin: &'static str, root: El) -> (Self, Accessor<Option<String>>) {
-        Self::of_document(plugin, root, horizon_ui::commands::run)
+    pub(super) fn built_in(root: El) -> (Self, Accessor<Option<String>>) {
+        Self::of_document(root, horizon_ui::commands::run)
     }
 
     /// The commands the view declares now.
@@ -143,7 +139,7 @@ impl Shell {
                     wake: kept.wake.clone(),
                 }
                 .view();
-                let (plugin, title) = Shown::built_in(PreviewPlugin::NAME, root);
+                let (plugin, title) = Shown::built_in(root);
                 self.keeps_in_model(pane, shown, title, Accessor::value(shown.state.clone()));
                 Some((root, plugin))
             }
@@ -210,7 +206,7 @@ impl Shell {
             }),
             save: Rc::new(move |seed| match &save {
                 Some(save) => save(seed),
-                None => crate::theme_save::save(seed).map_err(|error| error.to_string()),
+                None => crate::theme_save::save(seed),
             }),
         }
     }
@@ -325,10 +321,9 @@ impl Shell {
         shown: &PluginPane,
     ) -> (El, Shown) {
         let (state, set_state) = signal(shown.state.clone());
-        let name = extension.view_name(view);
         let (root, held) = self.run_extension(&extension, view, shown.state.as_str());
         let Some((held, view)) = held else {
-            return (root, Shown::none(name));
+            return (root, Shown::none());
         };
         // The state its view says, kept for the pane; the view let go of,
         // and the instance with it if nothing else holds it, as the pane
@@ -342,7 +337,7 @@ impl Shell {
             instance.unmount(view);
             drop(held);
         });
-        let (plugin, title) = Shown::of_document(name, root, move |element, command| {
+        let (plugin, title) = Shown::of_document(root, move |element, command| {
             running.command(element, command)
         });
         self.keeps_in_model(pane, shown, title, state);

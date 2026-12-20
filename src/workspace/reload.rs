@@ -27,29 +27,20 @@ fn hosted_sessions(model: &Workspace) -> Vec<(SessionKind, SessionId)> {
 impl Shell {
     /// Makes the views of the panes of `kind` again.
     pub(super) fn remake_panes(&self, kind: SessionKind) {
-        self.remake_panes_where(|of| of == kind);
+        self.remake_panes_where(|model, pane| {
+            (model.pane_session_id(pane)).and_then(|session| model.session_kind(session))
+                == Some(kind)
+        });
     }
 
     /// [`Shell::remake_panes`] for every hosted kind.
     pub(super) fn remake_hosted_panes(&self) {
-        self.remake_panes_where(|of| matches!(of, SessionKind::Hosted(_)));
-    }
-
-    fn remake_panes_where(&self, kind_of: impl Fn(SessionKind) -> bool) {
-        let panes: Vec<_> = self.model.with_untracked(|model| {
-            (model.all_pane_ids().into_iter())
-                .filter(|id| {
-                    let session = model.pane_session_id(*id);
-                    session
-                        .and_then(|session| model.session_kind(session))
-                        .is_some_and(&kind_of)
-                })
-                .collect()
+        self.remake_panes_where(|model, pane| {
+            matches!(
+                (model.pane_session_id(pane)).and_then(|session| model.session_kind(session)),
+                Some(SessionKind::Hosted(_))
+            )
         });
-        // (With none, nothing is arranged again.)
-        if !panes.is_empty() {
-            self.remake(&panes);
-        }
     }
 
     /// Makes one pane's view again.

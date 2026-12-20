@@ -338,6 +338,50 @@ impl WasiView for State {
     }
 }
 
+impl State {
+    /// The state of a store of a plugin: its `wasi`, its `requests`, what
+    /// it leaves (`left`), its `limits`, the interfaces it `uses`, what is
+    /// `held` of other extensions' and what it follows as `laid_out`. The
+    /// rest is as a store that has asked nothing of the shell.
+    fn new(
+        wasi: WasiCtx,
+        requests: requests::Requests,
+        left: Arc<Mutex<Left>>,
+        limits: StoreLimits,
+        uses: Uses,
+        held: Arc<Mutex<HashSet<(String, u32)>>>,
+        laid_out: LaidOut,
+    ) -> Self {
+        Self {
+            wasi,
+            table: ResourceTable::new(),
+            http: wasmtime_wasi_http::WasiHttpCtx::new(),
+            requests,
+            left,
+            limits,
+            owned: Owned::default(),
+            theme: None,
+            settings: None,
+            sessions: false,
+            modal: false,
+            workspace: None,
+            cursored: HashSet::new(),
+            jobs: 0,
+            drawings: 0,
+            drawn: std::collections::HashMap::new(),
+            uses,
+            held,
+            laid_out,
+            agent_program: None,
+            starter: None,
+            writable: Vec::new(),
+            permits: None,
+            background: None,
+            background_ended: tokio::sync::watch::channel(None).1,
+        }
+    }
+}
+
 /// The nodes a plugin made, which what it follows after each layout
 /// reads too.
 #[derive(Clone, Default)]

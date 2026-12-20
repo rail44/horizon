@@ -16,7 +16,6 @@
 //! (`take_reports`).
 
 use std::cell::{Cell, RefCell};
-use std::sync::{Arc, Mutex};
 use std::task::Waker;
 
 use crossbeam_channel::{Receiver, Sender};
@@ -28,7 +27,7 @@ use horizon_terminal_core::{
     TerminalSelectionPoint, TerminalUpdate,
 };
 
-type Wake = Arc<Mutex<Option<Waker>>>;
+use crate::wake::Wake;
 
 /// What a view's user does to the terminal: the session's terminal writes
 /// what it is for the PTY, and the daemon is sent the bytes.
@@ -92,8 +91,8 @@ impl Session {
     pub fn attached(handle: TerminalSessionHandle) -> Self {
         let waker = Wake::default();
         // Whoever lays the page out is woken for what comes.
-        let heard = Arc::clone(&waker);
-        handle.hear_events(move || wake(&heard));
+        let heard = waker.clone();
+        handle.hear_events(move || heard.wake());
         Self::new(handle.sender(), handle.events(), waker, Some(handle))
     }
 
@@ -105,13 +104,13 @@ impl Session {
     ) -> Self {
         let waker = Wake::default();
         let (passed, kept) = crossbeam_channel::unbounded();
-        let woken = Arc::clone(&waker);
+        let woken = waker.clone();
         std::thread::spawn(move || {
             while let Ok(update) = updates.recv() {
                 if passed.send(update).is_err() {
                     return;
                 }
-                wake(&woken);
+                woken.wake();
             }
         });
         Self::new(commands, kept, waker, None)
@@ -427,19 +426,13 @@ impl Session {
 
     /// Who to wake when an update arrives.
     pub fn set_waker(&self, waker: Waker) {
-        *self.waker.lock().unwrap() = Some(waker);
+        self.waker.set(waker);
     }
 
     /// Has the page laid out and drawn again: for a view whose own state
     /// changed with nothing arriving and nothing of the document written
     /// (its place in the scrollback, what the input method composes).
     pub fn redraw(&self) {
-        wake(&self.waker);
-    }
-}
-
-fn wake(waker: &Mutex<Option<Waker>>) {
-    if let Some(waker) = waker.lock().unwrap().as_ref() {
-        waker.wake_by_ref();
+        self.waker.wake();
     }
 }

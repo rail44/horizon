@@ -35,7 +35,6 @@ use horizon_workspace::title::derive_session_title;
 use horizon_workspace::types::{Doing, TabGroupId};
 use horizon_workspace::{PaneId, SessionId, SessionKind, Side, SplitAxis, Workspace};
 
-use crate::plugin::Plugin;
 use crate::plugin_host::OpenUrl;
 use crate::terminal::plugin::TerminalPlugin;
 use crate::terminal::{Session, Terminal};
@@ -773,6 +772,19 @@ impl Shell {
         });
     }
 
+    /// Makes the views of the model's panes `of` holds again.
+    fn remake_panes_where(&self, of: impl Fn(&Workspace, PaneId) -> bool) {
+        let panes: Vec<PaneId> = self.model.with_untracked(|model| {
+            (model.all_pane_ids().into_iter())
+                .filter(|pane| of(model, *pane))
+                .collect()
+        });
+        // (With none, nothing is arranged again.)
+        if !panes.is_empty() {
+            self.remake(&panes);
+        }
+    }
+
     /// The view of `id`, made for the session the model has it show.
     fn pane(&self, id: PaneId) -> PaneView {
         let session = self.model.with_untracked(|model| {
@@ -895,7 +907,7 @@ impl Shell {
             open_link: Some(Rc::new(move |link: &str| shell.follow_link(link))),
         }
         .view_keeping();
-        let (plugin, _) = plugins::Shown::built_in(TerminalPlugin::NAME, root);
+        let (plugin, _) = plugins::Shown::built_in(root);
         Content {
             root,
             terminal: Some((session_id, view)),
@@ -1180,11 +1192,6 @@ impl Shell {
             (arrived.lock().unwrap()).push(Box::new(move |shell| then(shell, came)));
             wake.wake();
         });
-    }
-
-    /// The name of the plugin a pane shows.
-    pub fn plugin(&self, pane: PaneId) -> Option<&'static str> {
-        Some(self.view_of(pane)?.plugin?.plugin)
     }
 
     /// Carries out the command `name` of the plugin the cursor's pane

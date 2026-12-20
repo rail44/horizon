@@ -9,7 +9,6 @@
 //! carry it out.
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
 use std::task::Waker;
 
 use crossbeam_channel::{Receiver, Sender};
@@ -17,14 +16,13 @@ use horizon_control::contract::EnvelopeBody;
 use horizon_control::host::executor::{ControlExecutor, ControlRequest, error_body};
 use horizon_control::host::listener;
 
+use crate::wake::Wake;
 use crate::workspace::Shell;
 
 struct Pending {
     request: ControlRequest,
     reply: Sender<EnvelopeBody>,
 }
-
-type Wake = Arc<Mutex<Option<Waker>>>;
 
 /// The listener's end: hands a request over, wakes the UI thread and
 /// waits for its answer, for as long as the UI thread takes. A reply
@@ -40,9 +38,7 @@ impl ControlExecutor for Asking {
         if self.pending.send(Pending { request, reply }).is_err() {
             return error_body("control plane UI bridge is no longer running");
         }
-        if let Some(waker) = self.waker.lock().unwrap().as_ref() {
-            waker.wake_by_ref();
-        }
+        self.waker.wake();
         answer.recv().unwrap_or_else(|_| {
             error_body("control plane UI dropped the request without an answer")
         })
@@ -59,7 +55,7 @@ impl Requests {
     /// Answers what has been asked since the last call: for each poll of
     /// the page, with the waker that makes it poll again.
     pub fn answer(&self, waker: &Waker, shell: &Shell) {
-        *self.waker.lock().unwrap() = Some(waker.clone());
+        self.waker.set(waker.clone());
         for pending in self.pending.try_iter() {
             let reply = pending.reply;
             shell.control_answering(&pending.request, move |answer| {
@@ -75,7 +71,7 @@ pub fn bridge() -> (Asking, Requests) {
     let waker = Wake::default();
     let asking = Asking {
         pending,
-        waker: Arc::clone(&waker),
+        waker: waker.clone(),
     };
     (
         asking,

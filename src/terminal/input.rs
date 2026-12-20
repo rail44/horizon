@@ -35,7 +35,7 @@ pub(super) fn key_down(state: &State, data: &DomEventData) {
     if key.is_composing || !state.preedit.borrow().is_empty() {
         return;
     }
-    let Some((code, text)) = key_code(key) else {
+    let Some(code) = key_code(key) else {
         return;
     };
     let made = match &key.key {
@@ -48,7 +48,7 @@ pub(super) fn key_down(state: &State, data: &DomEventData) {
     };
     state
         .session
-        .key(key_input(key, code, kind, text), key.code.to_string(), made);
+        .key(key_input(key, code, kind), key.code.to_string(), made);
     // Not the document's Tab to the next element, nor its scroll.
     prevent_default();
 }
@@ -58,9 +58,9 @@ pub(super) fn key_up(state: &State, data: &DomEventData) {
     let DomEventData::KeyUp(key) = data else {
         return;
     };
-    if let Some((code, _)) = key_code(key) {
+    if let Some(code) = key_code(key) {
         state.session.key(
-            key_input(key, code, KeyEventKind::Release, None),
+            key_input(key, code, KeyEventKind::Release),
             key.code.to_string(),
             None,
         );
@@ -208,17 +208,12 @@ pub(super) fn wheel(state: &State, data: &DomEventData) {
 }
 
 /// A key in the core's vocabulary, with what the platform said of it.
-fn key_input(
-    key: &BlitzKeyEvent,
-    code: KeyCode,
-    kind: KeyEventKind,
-    text: Option<String>,
-) -> TerminalKeyInput {
+fn key_input(key: &BlitzKeyEvent, code: KeyCode, kind: KeyEventKind) -> TerminalKeyInput {
     TerminalKeyInput {
         key: code,
         modifiers: modifiers(key),
         kind,
-        text,
+        text: None,
     }
 }
 
@@ -239,9 +234,8 @@ fn modifiers(key: &BlitzKeyEvent) -> Modifiers {
     modifiers
 }
 
-/// The key a key event is, in the core's vocabulary, and the text it made.
-fn key_code(key: &BlitzKeyEvent) -> Option<(KeyCode, Option<String>)> {
-    let named = |code| Some((code, None));
+/// The key a key event is, in the core's vocabulary.
+fn key_code(key: &BlitzKeyEvent) -> Option<KeyCode> {
     match &key.key {
         Key::Character(text) => {
             let mut characters = text.chars();
@@ -255,35 +249,35 @@ fn key_code(key: &BlitzKeyEvent) -> Option<(KeyCode, Option<String>)> {
                 true => character.to_ascii_lowercase(),
                 false => character,
             };
-            Some((KeyCode::Char(character), (!chord).then(|| text.to_string())))
+            Some(KeyCode::Char(character))
         }
         Key::Named(key) => match key {
-            NamedKey::Enter => named(KeyCode::Enter),
-            NamedKey::Tab => named(KeyCode::Tab),
-            NamedKey::Backspace => named(KeyCode::Backspace),
-            NamedKey::Escape => named(KeyCode::Escape),
-            NamedKey::Delete => named(KeyCode::Delete),
-            NamedKey::Insert => named(KeyCode::Insert),
-            NamedKey::ArrowLeft => named(KeyCode::LeftArrow),
-            NamedKey::ArrowRight => named(KeyCode::RightArrow),
-            NamedKey::ArrowUp => named(KeyCode::UpArrow),
-            NamedKey::ArrowDown => named(KeyCode::DownArrow),
-            NamedKey::Home => named(KeyCode::Home),
-            NamedKey::End => named(KeyCode::End),
-            NamedKey::PageUp => named(KeyCode::PageUp),
-            NamedKey::PageDown => named(KeyCode::PageDown),
-            NamedKey::F1 => named(KeyCode::Function(1)),
-            NamedKey::F2 => named(KeyCode::Function(2)),
-            NamedKey::F3 => named(KeyCode::Function(3)),
-            NamedKey::F4 => named(KeyCode::Function(4)),
-            NamedKey::F5 => named(KeyCode::Function(5)),
-            NamedKey::F6 => named(KeyCode::Function(6)),
-            NamedKey::F7 => named(KeyCode::Function(7)),
-            NamedKey::F8 => named(KeyCode::Function(8)),
-            NamedKey::F9 => named(KeyCode::Function(9)),
-            NamedKey::F10 => named(KeyCode::Function(10)),
-            NamedKey::F11 => named(KeyCode::Function(11)),
-            NamedKey::F12 => named(KeyCode::Function(12)),
+            NamedKey::Enter => Some(KeyCode::Enter),
+            NamedKey::Tab => Some(KeyCode::Tab),
+            NamedKey::Backspace => Some(KeyCode::Backspace),
+            NamedKey::Escape => Some(KeyCode::Escape),
+            NamedKey::Delete => Some(KeyCode::Delete),
+            NamedKey::Insert => Some(KeyCode::Insert),
+            NamedKey::ArrowLeft => Some(KeyCode::LeftArrow),
+            NamedKey::ArrowRight => Some(KeyCode::RightArrow),
+            NamedKey::ArrowUp => Some(KeyCode::UpArrow),
+            NamedKey::ArrowDown => Some(KeyCode::DownArrow),
+            NamedKey::Home => Some(KeyCode::Home),
+            NamedKey::End => Some(KeyCode::End),
+            NamedKey::PageUp => Some(KeyCode::PageUp),
+            NamedKey::PageDown => Some(KeyCode::PageDown),
+            NamedKey::F1 => Some(KeyCode::Function(1)),
+            NamedKey::F2 => Some(KeyCode::Function(2)),
+            NamedKey::F3 => Some(KeyCode::Function(3)),
+            NamedKey::F4 => Some(KeyCode::Function(4)),
+            NamedKey::F5 => Some(KeyCode::Function(5)),
+            NamedKey::F6 => Some(KeyCode::Function(6)),
+            NamedKey::F7 => Some(KeyCode::Function(7)),
+            NamedKey::F8 => Some(KeyCode::Function(8)),
+            NamedKey::F9 => Some(KeyCode::Function(9)),
+            NamedKey::F10 => Some(KeyCode::Function(10)),
+            NamedKey::F11 => Some(KeyCode::Function(11)),
+            NamedKey::F12 => Some(KeyCode::Function(12)),
             _ => None,
         },
     }

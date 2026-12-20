@@ -560,15 +560,6 @@ fn selected_columns(
     Some(from..to)
 }
 
-/// A row of the frame being painted: its place among the rows shaped, the
-/// columns of the selection on it, and its top in the grid in device
-/// pixels.
-struct Shown {
-    index: usize,
-    selected: Option<std::ops::Range<usize>>,
-    top: f64,
-}
-
 impl horizon_ui::blitz_dom::Widget for Screen {
     fn paint(
         &mut self,
@@ -645,9 +636,9 @@ impl horizon_ui::blitz_dom::Widget for Screen {
         let below = frame.below.as_ref().filter(|_| into > 0.);
         self.shape_rows(frame.lines.iter().chain(below), scale, palette);
         let shift = scroll_shift(into, line);
-        let shown: Vec<Shown> = (0..self.rows.len())
-            .map(|index| Shown {
-                index,
+        let wanted: Vec<Wanted<'_>> = (0..self.rows.len())
+            .map(|index| Wanted {
+                shaped: &self.rows[index],
                 selected: (frame.selection.as_ref())
                     .and_then(|selection| selected_columns(selection, index, cells.1)),
                 top: index as f64 * line - shift,
@@ -671,13 +662,6 @@ impl horizon_ui::blitz_dom::Widget for Screen {
             inset: (inset.0.to_bits(), inset.1.to_bits()),
         };
         let stored = device.and_then(|device| {
-            let wanted: Vec<Wanted<'_>> = (shown.iter())
-                .map(|row| Wanted {
-                    shaped: &self.rows[row.index],
-                    selected: row.selected.clone(),
-                    top: row.top,
-                })
-                .collect();
             // The visible rows, the one a part of which a scroll shows, and
             // a quarter of a screen for rows just scrolled away and back.
             // Every terminal's store is in the renderer's one image atlas.
@@ -699,9 +683,8 @@ impl horizon_ui::blitz_dom::Widget for Screen {
         self.state.painted_from_kept.set(stored);
         if !stored {
             scene.push_clip_layer(Fill::NonZero, Affine::IDENTITY, &whole);
-            for row in &shown {
-                let shaped = &self.rows[row.index];
-                paint_row(&mut scene, &pen, shaped, row.selected.clone(), row.top);
+            for row in &wanted {
+                paint_row(&mut scene, &pen, row.shaped, row.selected.clone(), row.top);
             }
             scene.pop_layer();
         }
