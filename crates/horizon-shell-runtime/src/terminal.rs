@@ -601,7 +601,9 @@ async fn hand_over_stale_terminald(socket_path: &Path, timeouts: Timeouts) {
     let Ok(stream) = tokio::net::UnixStream::connect(socket_path).await else {
         return;
     };
-    match establish_for_drain::<TerminalHubClient<WireCodec>>(stream, timeouts.establish).await {
+    match establish_for_drain::<TerminalHubClient<WireCodec>>(stream, DAEMON, timeouts.establish)
+        .await
+    {
         Ok((hub, conn_task)) => {
             if let Ok(Ok(refused)) = tokio::time::timeout(HAND_OVER_TIMEOUT, hub.hand_over()).await
             {
@@ -620,7 +622,9 @@ async fn drain_stale_terminald(socket_path: &Path, timeouts: Timeouts) -> Result
         Ok(stream) => stream,
         Err(_) => return Ok(()),
     };
-    match establish_for_drain::<TerminalHubClient<WireCodec>>(stream, timeouts.establish).await {
+    match establish_for_drain::<TerminalHubClient<WireCodec>>(stream, DAEMON, timeouts.establish)
+        .await
+    {
         Ok((hub, conn_task)) => {
             let _ = tokio::time::timeout(timeouts.establish, hub.drain()).await;
             conn_task.abort();

@@ -291,31 +291,29 @@ where
 
 /// Connects only far enough to receive a hub for a recovery drain. There
 /// is no `hello`: this path is used because negotiation already failed.
-/// The single deadline and failure-path task cleanup are shared by both
-/// daemon clients; whether to drain remains each client's decision.
+/// The deadline, failure-path task cleanup and rtc size caps are
+/// [`connect_hub`]'s; whether to drain remains each client's decision.
 pub(super) async fn establish_for_drain<C>(
     stream: tokio::net::UnixStream,
-    establish: Duration,
+    daemon: &str,
+    timeout: Duration,
 ) -> Result<(C, ConnTask), String>
 where
-    C: RemoteSend + std::fmt::Debug,
+    C: RemoteSend + rtc::Client,
 {
-    let deadline = tokio::time::Instant::now() + establish;
-    let (read_half, write_half) = stream.into_split();
-    let connect =
-        remoc::Connect::io::<_, _, (), C, WireCodec>(remoc::Cfg::default(), read_half, write_half);
-    let (conn, _base_tx, mut base_rx) = tokio::time::timeout_at(deadline, connect)
+    let Connected { hub, conn_task, .. } = connect_hub::<_, C>(stream, daemon, timeout)
         .await
-        .map_err(|_| "timed out".to_string())?
-        .map_err(|error| error.to_string())?;
-    let conn_task = tokio::spawn(conn);
-    match tokio::time::timeout_at(deadline, base_rx.recv()).await {
-        Ok(Ok(Some(hub))) => Ok((hub, conn_task)),
-        other => {
-            conn_task.abort();
-            Err(format!("no hub client handed over: {other:?}"))
-        }
-    }
+        .map_err(|end| match end {
+            StreamEnd::PreHelloTransport { message }
+            | StreamEnd::Silence { message }
+            | StreamEnd::GenerationMismatch { message }
+            | StreamEnd::VersionRejected { message }
+            | StreamEnd::Fatal(message)
+            | StreamEnd::EstablishedFailure(message) => message,
+            StreamEnd::Cancelled => "the connection was cancelled".to_string(),
+            StreamEnd::Dropped => "the connection was dropped".to_string(),
+        })?;
+    Ok((hub, conn_task))
 }
 
 /// Bounds one established-phase rtc call. A deadline expiry fails only
