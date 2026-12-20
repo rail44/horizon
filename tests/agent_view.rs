@@ -1692,6 +1692,50 @@ fn an_agent_command_waits_for_a_session_being_resumed() {
     assert_eq!(acp_requests(&log, "session/resume").len(), 1);
 }
 
+/// A session the workspace terminates while its resume is still under way
+/// is not left held by its extension: once the resume answers, the agent is
+/// asked to close the session.
+#[test]
+fn a_session_terminated_while_its_resume_is_under_way_is_closed_at_its_agent() {
+    use horizon_workspace::SessionKind;
+    let session = horizon_workspace::SessionId::new();
+    let id = session.as_uuid().to_string();
+    let scratch = support::scratch();
+    let log = scratch.path().join("requests.jsonl");
+    let mut agents = horizon::agent_program::AgentProgram::own(scripted());
+    *args_of(&mut agents) = vec![
+        "--session".to_string(),
+        id.clone(),
+        "--request-log".to_string(),
+        log.to_string_lossy().into_owned(),
+        "--slow-resume".to_string(),
+        "500".to_string(),
+    ];
+    let mut model = Workspace::mvp();
+    model.register_detached_session(SessionKind::hosted("agent"), session);
+    model.close_active_tab();
+    let mut opened = open_shell_with(agents, model);
+    opened._scratch.push(scratch);
+    opened.until("the resume asked", || {
+        acp_requests(&log, "session/resume").len() == 1
+    });
+    let answer = opened.answered("terminate-session", serde_json::json!({ "session_id": id }));
+    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    opened.until("the session closed at its agent", || {
+        acp_requests(&log, "session/close").len() == 1
+    });
+    opened.settle();
+    assert!(!opened.shell.keeps_hosted(session));
+    let asked = asked_of_the_agent(&log);
+    let resume = (asked.iter())
+        .position(|method| method == "session/resume")
+        .expect("the resume");
+    let close = (asked.iter())
+        .position(|method| method == "session/close")
+        .expect("the close");
+    assert!(resume < close, "{asked:?}");
+}
+
 fn open_logging_agent(session: horizon_workspace::SessionId) -> (Opened, PathBuf) {
     let scratch = support::scratch();
     let log = scratch.path().join("requests.jsonl");
