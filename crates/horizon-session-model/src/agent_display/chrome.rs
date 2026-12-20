@@ -48,8 +48,6 @@ pub fn in_directory(cwd: &str) -> String {
     format!("in {cwd}")
 }
 pub const STOP: &str = "Stop";
-pub const APPROVE: &str = "Approve";
-pub const DENY: &str = "Deny";
 /// The chip on the pending approval's row.
 pub const APPROVAL_NEEDED: &str = "Approval needed";
 pub const THINKING: &str = "Thinking";
@@ -90,34 +88,4 @@ pub fn task_line(task: &Task) -> String {
         "Background · {} · {} · {}",
         task.description, task.elapsed, task.activity
     )
-}
-
-/// Every label the pane can draw, the counted ones at `count` and the task
-/// line over `task`.
-pub fn all(count: usize, task: &Task) -> Vec<String> {
-    let mut all: Vec<String> = [
-        RUNNING,
-        STOPPED,
-        FAILED,
-        STOP,
-        APPROVE,
-        DENY,
-        APPROVAL_NEEDED,
-        THINKING,
-        PLACEHOLDER,
-        NO_IMAGES,
-        IMAGE_TOO_LARGE,
-        LISTING_FILES,
-        NO_FILES,
-        PLACEHOLDER_ENDED,
-        PLACEHOLDER_UNREACHABLE,
-        SEND_HINT,
-        SESSION_ENDED,
-        RUNTIME_UNREACHABLE,
-    ]
-    .into_iter()
-    .map(str::to_string)
-    .collect();
-    all.extend([failed_calls(count), more_lines(count), task_line(task)]);
-    all
 }

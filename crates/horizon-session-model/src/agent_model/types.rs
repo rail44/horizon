@@ -69,10 +69,7 @@ impl Attachment {
         mime_type: &str,
         url: impl FnOnce() -> std::sync::Arc<str>,
     ) -> Self {
-        if matches!(
-            mime_type,
-            "image/png" | "image/jpeg" | "image/gif" | "image/webp"
-        ) {
+        if crate::agent_display::local::is_image_type(mime_type) {
             Self {
                 name: name.into(),
                 image: Some(url()),
@@ -192,12 +189,6 @@ pub struct ToolCall {
 }
 
 impl ToolCall {
-    pub fn identity(&self) -> ToolCallIdentity {
-        ToolCallIdentity {
-            occurrence_id: self.occurrence_id.clone(),
-        }
-    }
-
     /// The terminal outcome its ACP status says; a denial is the frame's to
     /// tell (`transcript::build_tool_call_views`).
     pub fn outcome(&self) -> Option<ToolOutcome> {

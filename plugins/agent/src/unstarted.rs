@@ -15,8 +15,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use agent_client_protocol_schema::v2;
-use horizon_session_model::agent_model::{AgentEvent, AgentModel, OtherOption};
-use horizon_session_model::agent_view::adapter::{SettledUnits, adapt, unix_epoch_ms};
+use horizon_session_model::agent_model::{AgentEvent, AgentModel, OtherOption, now_ms};
+use horizon_session_model::agent_view::adapter::{SettledUnits, adapt};
 use horizon_ui::guest::bindings::horizon::ui::session_control as control;
 use horizon_ui::{Callback, Setter, signal};
 
@@ -59,7 +59,7 @@ impl Unstarted {
     fn tell(&self, update: v2::SessionUpdate) {
         let mut model = self.model.borrow_mut();
         model.apply(AgentEvent::Update(Box::new(update)));
-        let adapted = adapt(&model, false, unix_epoch_ms(), &mut SettledUnits::default());
+        let adapted = adapt(&model, false, now_ms(), &mut SettledUnits::default());
         self.set_choices
             .set((model.models.clone(), model.effort.clone()));
         self.set_options.set(model.options.clone());

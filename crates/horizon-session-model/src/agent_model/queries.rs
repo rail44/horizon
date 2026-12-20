@@ -118,6 +118,15 @@ impl SessionPhase {
     }
 }
 
+/// Where the turn still open begins in `items`: the item after the last
+/// `TurnEnded`, or the first where no turn has ended.
+pub(crate) fn open_turn_start(items: &[AgentFrameItem]) -> usize {
+    items
+        .iter()
+        .rposition(|item| matches!(item, AgentFrameItem::TurnEnded { .. }))
+        .map_or(0, |end| end + 1)
+}
+
 /// Permission requests still awaiting the shell's answer, oldest first,
 /// excluding the session's own whose turn has since ended. A `task`
 /// child's approval waits on the child, not on this session's turn, so it
@@ -125,10 +134,7 @@ impl SessionPhase {
 pub fn actionable_pending_approval_identities_in(
     items: &[AgentFrameItem],
 ) -> Vec<ToolCallIdentity> {
-    let start = items
-        .iter()
-        .rposition(|item| matches!(item, AgentFrameItem::TurnEnded { .. }))
-        .map_or(0, |index| index + 1);
+    let start = open_turn_start(items);
     items
         .iter()
         .enumerate()

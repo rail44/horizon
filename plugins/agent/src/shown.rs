@@ -10,9 +10,9 @@ use agent_client_protocol_schema::v2;
 use horizon_session_model::agent_display::{Stoppable, Unit};
 use horizon_session_model::agent_model::{
     AgentEvent, AgentModel, EffortSelection, ModelChoices, OtherOption, Permission,
-    PermissionDecision, ToolCallIdentity,
+    PermissionDecision, ToolCallIdentity, now_ms,
 };
-use horizon_session_model::agent_view::adapter::{SettledUnits, adapt, unix_epoch_ms};
+use horizon_session_model::agent_view::adapter::{SettledUnits, adapt};
 use horizon_ui::signal;
 use horizon_ui::{Accessor, Callback};
 use serde_json::Value;
@@ -198,7 +198,7 @@ pub fn live(id: String) -> (AgentView, Showing) {
                     let adapted = adapt(
                         &model.borrow(),
                         true,
-                        unix_epoch_ms(),
+                        now_ms(),
                         &mut SettledUnits::default(),
                     );
                     set_shown.set(Some(adapted.transcript));
@@ -232,7 +232,7 @@ pub fn live(id: String) -> (AgentView, Showing) {
                         folded.apply(event);
                     }
                 }
-                let adapted = adapt(&folded, false, unix_epoch_ms(), &mut settled);
+                let adapted = adapt(&folded, false, now_ms(), &mut settled);
                 let offered = (folded.models.clone(), folded.effort.clone());
                 let others = folded.options.clone();
                 drop(folded);

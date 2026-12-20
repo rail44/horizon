@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use crate::agent_model::{ToolKind, ToolOutcome};
+use crate::agent_model::{CallClass, ToolKind, ToolOutcome, class_of};
 
 use super::{ToolCallView, aggregate_receipt, pluralize};
 
@@ -37,12 +37,12 @@ pub fn receipt_summary(calls: &[ToolCallView]) -> String {
         if !matches!(call.outcome, None | Some(ToolOutcome::Failed)) {
             continue;
         }
-        match call.kind {
-            ToolKind::Read => reads += 1,
-            ToolKind::Edit | ToolKind::Delete | ToolKind::Move => edits += call.files.len().max(1),
-            ToolKind::Execute => runs += 1,
-            ToolKind::Think => {}
-            _ => searches += 1,
+        match class_of(call.kind) {
+            CallClass::Read => reads += 1,
+            CallClass::Edit => edits += call.files.len().max(1),
+            CallClass::Run => runs += 1,
+            CallClass::Think => {}
+            CallClass::Query => searches += 1,
         }
     }
     let mut parts = Vec::new();
@@ -137,7 +137,6 @@ mod tests {
         let call = |kind, outcome| ToolCallView {
             occurrence_id: "c".into(),
             request_index: 0,
-            result_index: None,
             title: "t".into(),
             kind,
             files: Vec::new(),

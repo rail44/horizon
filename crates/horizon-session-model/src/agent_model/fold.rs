@@ -110,12 +110,7 @@ impl AgentModel {
     /// removed. Inside a turn that has ended, that moves the settled
     /// revision; the open turn changes freely.
     fn touched(&mut self, index: usize) {
-        let settled = self
-            .frame
-            .items
-            .iter()
-            .rposition(|item| matches!(item, AgentFrameItem::TurnEnded { .. }))
-            .map_or(0, |end| end + 1);
+        let settled = super::queries::open_turn_start(&self.frame.items);
         if index < settled {
             self.frame.settled_revision += 1;
         }
@@ -578,9 +573,7 @@ impl AgentModel {
     /// not finished are shown cancelled, as a hint the agent's updates may
     /// overwrite, but for those going on in the background.
     fn mark_cancelled(&mut self) {
-        let start = (self.frame.items.iter())
-            .rposition(|item| matches!(item, AgentFrameItem::TurnEnded { .. }))
-            .map_or(0, |end| end + 1);
+        let start = super::queries::open_turn_start(&self.frame.items);
         let reported = self.reported.clone().unwrap_or_default();
         for item in &mut self.frame.items[start..] {
             if let AgentFrameItem::ToolCall(call) = item
@@ -1231,7 +1224,7 @@ pub fn apply_subagent(subagents: &mut Vec<Subagent>, update: v2::SubagentUpdate)
                 title: None,
                 waiting,
                 cancellable: false,
-                seen_at_epoch_ms: epoch_ms(),
+                seen_at_epoch_ms: now_ms(),
             });
             subagents.last_mut().expect("just pushed")
         }
@@ -1260,7 +1253,7 @@ fn terminal_mut(terminals: &mut Vec<BackgroundTerminal>, id: String) -> &mut Bac
                 terminal_id: id,
                 command: None,
                 cancellable: false,
-                seen_at_epoch_ms: epoch_ms(),
+                seen_at_epoch_ms: now_ms(),
             });
             terminals.len() - 1
         }
@@ -1289,7 +1282,8 @@ pub fn apply_terminal(terminals: &mut Vec<BackgroundTerminal>, update: v2::Termi
     }
 }
 
-fn epoch_ms() -> u64 {
+/// Now, as milliseconds since the Unix epoch.
+pub fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_millis() as u64)
@@ -1354,21 +1348,5 @@ impl Permission {
                 .collect(),
             command,
         })
-    }
-
-    /// The option an approval, or a denial, answers with: one of that
-    /// kind for this time, else for always.
-    pub fn answer(&self, allow: bool) -> Option<&PermissionChoice> {
-        let kinds = match allow {
-            true => [
-                PermissionChoiceKind::AllowOnce,
-                PermissionChoiceKind::AllowAlways,
-            ],
-            false => [
-                PermissionChoiceKind::RejectOnce,
-                PermissionChoiceKind::RejectAlways,
-            ],
-        };
-        (kinds.iter()).find_map(|kind| self.options.iter().find(|option| option.kind == *kind))
     }
 }

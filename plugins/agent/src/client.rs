@@ -101,19 +101,6 @@ const TEXT_MOST: u64 = 256 << 10;
 /// may be.
 const IMAGE_MOST: u64 = 16 << 20;
 
-/// The media type of the image a file named `name` is, by its extension:
-/// those sent as images.
-fn image_type(name: &str) -> Option<&'static str> {
-    let (_, extension) = name.rsplit_once('.')?;
-    match extension.to_ascii_lowercase().as_str() {
-        "png" => Some("image/png"),
-        "jpg" | "jpeg" => Some("image/jpeg"),
-        "gif" => Some("image/gif"),
-        "webp" => Some("image/webp"),
-        _ => None,
-    }
-}
-
 /// One process of an agent's program.
 pub struct Generation {
     /// The agent's name.
@@ -987,7 +974,7 @@ impl Session {
             let directory = (finder::directory(self.id.clone()).await).map_err(drop)?;
             read_under(&directory, path, most).await.map_err(drop)
         };
-        if let Some(mime_type) = image_type(&name) {
+        if let Some(mime_type) = local::image_type(&name) {
             if !self.takes_images() {
                 return link();
             }

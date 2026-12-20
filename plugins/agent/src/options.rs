@@ -5,10 +5,10 @@
 //! picked. Typing narrows the rows; Enter or a click picks one, Escape
 //! steps back or leaves.
 
-use horizon_components::{Picker, PickerRow};
+use horizon_components::PickerRow;
 use horizon_session_model::agent_model::{OptionValue, OtherOption};
-use horizon_ui::{Accessor, Callback, Component, Keyed, el, signal};
 
+use crate::modal::{current_note, holds, stages};
 use crate::shown::{Chosen, Showing};
 
 mod styles {
@@ -24,26 +24,11 @@ enum Stage {
     Entries(usize),
 }
 
-/// A step is told apart by which it is: another is made anew, empty of
-/// what was typed into the one before.
-impl Keyed for Stage {
-    type Key = Self;
-
-    fn key(&self) -> Self {
-        *self
-    }
-}
-
 #[derive(Clone)]
 enum Pick {
     Entries(usize),
     Set { option: String, value: String },
     Turn { option: String, to: bool },
-}
-
-fn holds(text: &str, query: &str) -> bool {
-    let query = query.trim().to_ascii_lowercase();
-    query.is_empty() || text.to_ascii_lowercase().contains(&query)
 }
 
 fn row(value: Pick, name: String, about: String) -> PickerRow<Pick> {
@@ -81,10 +66,7 @@ fn rows(stage: Stage, query: &str, options: &[OtherOption]) -> Vec<PickerRow<Pic
                 OptionValue::Select { current, choices } => (choices.iter())
                     .filter(|choice| holds(&choice.name, query))
                     .map(|choice| {
-                        let about = match choice.value == current.value {
-                            true => "current".to_string(),
-                            false => String::new(),
-                        };
+                        let about = current_note(choice.value == current.value);
                         let pick = Pick::Set {
                             option: option.config_id.clone(),
                             value: choice.value.clone(),
@@ -101,47 +83,28 @@ fn rows(stage: Stage, query: &str, options: &[OtherOption]) -> Vec<PickerRow<Pic
 /// Opens the picker over the session the pane shows (`showing`).
 pub fn open(showing: &Showing) {
     let (options, set) = (showing.options, showing.set.clone());
-    horizon_ui::guest::modal(move |close| {
-        let (stage, set_stage) = signal(Stage::Options);
-        let step = move |at: Stage| {
-            let (close, leaving, set) = (close.clone(), close.clone(), set.clone());
-            Picker {
-                // The rows, as the session's options change while it is
-                // open.
-                rows: Callback::new(move |query: String| {
-                    options.with(|options| rows(at, &query, options))
-                }),
-                on_pick: Callback::new(move |pick: Pick| match pick {
-                    Pick::Entries(place) => set_stage.set(Stage::Entries(place)),
-                    Pick::Set { option, value } => {
-                        close.close();
-                        set(option, Chosen::Value(value));
-                    }
-                    Pick::Turn { option, to } => {
-                        close.close();
-                        set(option, Chosen::Switch(to));
-                    }
-                }),
-                enter: "pick".to_string(),
-                prompt: "choose".into(),
-                nothing: Some("No option matches".into()),
-                // Escape steps back to the options, and from there leaves.
-                escape: (
-                    match at {
-                        Stage::Options => "close",
-                        Stage::Entries(_) => "back",
-                    }
-                    .to_string(),
-                    Some(Callback::new(move |()| match at {
-                        Stage::Options => leaving.close(),
-                        Stage::Entries(_) => set_stage.set(Stage::Options),
-                    })),
-                ),
+    stages(
+        styles::OPTIONS_PICKER,
+        Stage::Options,
+        "choose",
+        "No option matches",
+        // The rows, as the session's options change while it is open.
+        move |at, query| options.with(|options| rows(at, &query, options)),
+        move |pick, set_stage, close| match pick {
+            Pick::Entries(place) => set_stage.set(Stage::Entries(place)),
+            Pick::Set { option, value } => {
+                close.close();
+                set(option, Chosen::Value(value));
             }
-        };
-        el("div").class(styles::OPTIONS_PICKER).children(
-            Accessor::from(move || vec![stage.get()])
-                .map_keyed(move |at| step(at.get_untracked()).view()),
-        )
-    });
+            Pick::Turn { option, to } => {
+                close.close();
+                set(option, Chosen::Switch(to));
+            }
+        },
+        // Escape steps back to the options, and from there leaves.
+        |at| match at {
+            Stage::Options => ("close", None),
+            Stage::Entries(_) => ("back", Some(Stage::Options)),
+        },
+    );
 }

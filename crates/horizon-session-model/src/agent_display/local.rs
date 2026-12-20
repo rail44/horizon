@@ -35,15 +35,34 @@ pub fn within(path: &str, directory: &str) -> bool {
         .is_some_and(|rest| rest.starts_with('/'))
 }
 
+/// The image formats a view draws: a file's extension and its media type.
+const IMAGES: [(&str, &str); 5] = [
+    ("png", "image/png"),
+    ("jpg", "image/jpeg"),
+    ("jpeg", "image/jpeg"),
+    ("gif", "image/gif"),
+    ("webp", "image/webp"),
+];
+
+/// The media type of the image a file named `name` is, by its extension;
+/// none where it is not one a view draws.
+pub fn image_type(name: &str) -> Option<&'static str> {
+    let (_, extension) = name.rsplit_once('.')?;
+    let extension = extension.to_ascii_lowercase();
+    (IMAGES.iter())
+        .find(|(format, _)| *format == extension)
+        .map(|(_, mime_type)| *mime_type)
+}
+
 /// Whether the file at `path` is, by its name, an image a view draws.
 pub fn is_image(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
-    name.rsplit_once('.').is_some_and(|(_, extension)| {
-        matches!(
-            extension.to_ascii_lowercase().as_str(),
-            "png" | "jpg" | "jpeg" | "gif" | "webp"
-        )
-    })
+    image_type(name).is_some()
+}
+
+/// Whether `mime_type` is one a view draws as an image.
+pub fn is_image_type(mime_type: &str) -> bool {
+    (IMAGES.iter()).any(|(_, drawn)| *drawn == mime_type)
 }
 
 /// The `file:` URL of the absolute `path`: each byte but the unreserved

@@ -12,7 +12,7 @@ pub(crate) mod properties;
 #[cfg(test)]
 mod tests;
 
-pub use fold::{AgentEvent, AgentModel};
+pub use fold::{AgentEvent, AgentModel, now_ms};
 pub use queries::actionable_pending_approval_identities_in;
 pub use transcript::*;
 pub use types::*;

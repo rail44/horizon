@@ -139,8 +139,6 @@ pub struct ToolCallView {
     /// Position of the call's item in the slice passed to
     /// [`build_tool_call_views`].
     pub request_index: usize,
-    /// The same position once the call has finished.
-    pub result_index: Option<usize>,
     pub title: String,
     pub kind: ToolKind,
     /// The files it works on: those its change names, else its locations.
@@ -212,7 +210,6 @@ pub fn build_tool_call_views(items: &[AgentFrameItem]) -> Vec<ToolCallView> {
             ToolCallView {
                 occurrence_id: call.occurrence_id.clone(),
                 request_index: index,
-                result_index: outcome.is_some().then_some(index),
                 title: call.title.clone(),
                 kind: call.kind,
                 files: files_of(call),
@@ -223,7 +220,7 @@ pub fn build_tool_call_views(items: &[AgentFrameItem]) -> Vec<ToolCallView> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CallClass {
+pub enum CallClass {
     Read,
     Edit,
     Run,
@@ -232,7 +229,7 @@ enum CallClass {
     Think,
 }
 
-fn class_of(kind: ToolKind) -> CallClass {
+pub fn class_of(kind: ToolKind) -> CallClass {
     match kind {
         ToolKind::Read => CallClass::Read,
         ToolKind::Edit | ToolKind::Delete | ToolKind::Move => CallClass::Edit,

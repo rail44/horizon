@@ -22,12 +22,7 @@ pub struct Turn {
 /// session's, in order): the turn after the last user message with the
 /// marker in it.
 pub fn after(messages: &[Value], marker: &str) -> Turn {
-    let updates: Vec<&Value> = (messages.iter())
-        .filter(|message| message["method"] == "session/update")
-        .map(|message| &message["params"]["update"])
-        .collect();
-    let mut users = Vec::new();
-    read_messages(&mut users, &updates, "user");
+    let (updates, users) = updates_and_users(messages);
     let Some(asked_at) = users
         .iter()
         .rev()
@@ -66,12 +61,7 @@ pub struct Ended {
 /// How many user messages the session whose `messages` these are has had,
 /// from the last with `marker` in it on; none where no message has it.
 pub fn users_since(messages: &[Value], marker: &str) -> Option<usize> {
-    let updates: Vec<&Value> = (messages.iter())
-        .filter(|message| message["method"] == "session/update")
-        .map(|message| &message["params"]["update"])
-        .collect();
-    let mut users = Vec::new();
-    read_messages(&mut users, &updates, "user");
+    let (_, users) = updates_and_users(messages);
     let first = (users.iter()).rposition(|message| message.text.contains(marker))?;
     Some(users.len() - first)
 }
@@ -83,12 +73,7 @@ pub fn users_since(messages: &[Value], marker: &str) -> Option<usize> {
 /// history with no word of when it was idle: there, the next message ends
 /// the turn.)
 pub fn nth(messages: &[Value], marker: &str, nth: usize) -> Option<Ended> {
-    let updates: Vec<&Value> = (messages.iter())
-        .filter(|message| message["method"] == "session/update")
-        .map(|message| &message["params"]["update"])
-        .collect();
-    let mut users = Vec::new();
-    read_messages(&mut users, &updates, "user");
+    let (updates, users) = updates_and_users(messages);
     let first = users
         .iter()
         .rposition(|message| message.text.contains(marker))?;
@@ -176,6 +161,18 @@ struct Message {
     text: String,
     /// The index of the update that first carried the message.
     at: usize,
+}
+
+/// The session's `session/update` updates among `messages`, and the user
+/// messages among them.
+fn updates_and_users(messages: &[Value]) -> (Vec<&Value>, Vec<Message>) {
+    let updates: Vec<&Value> = (messages.iter())
+        .filter(|message| message["method"] == "session/update")
+        .map(|message| &message["params"]["update"])
+        .collect();
+    let mut users = Vec::new();
+    read_messages(&mut users, &updates, "user");
+    (updates, users)
 }
 
 /// Folds into `messages` the `role` ("user" or "agent") messages among

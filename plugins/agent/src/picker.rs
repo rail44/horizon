@@ -5,10 +5,10 @@
 //! step of its own listing its entries. Typing narrows the rows; Enter or
 //! a click picks one, Escape steps back or leaves.
 
-use horizon_components::{Picker, PickerRow};
+use horizon_components::PickerRow;
 use horizon_session_model::agent_model::{Choice, EffortSelection, ModelChoices};
-use horizon_ui::{Accessor, Callback, Component, Keyed, el, signal};
 
+use crate::modal::{current_note, holds, stages};
 use crate::shown::{Chosen, Showing};
 
 mod styles {
@@ -23,21 +23,6 @@ enum Stage {
     Providers,
     Models(usize),
     Effort,
-}
-
-/// A step is told apart by which it is: another is made anew, empty of
-/// what was typed into the one before.
-impl Keyed for Stage {
-    type Key = Self;
-
-    fn key(&self) -> Self {
-        *self
-    }
-}
-
-fn holds(text: &str, query: &str) -> bool {
-    let query = query.trim().to_ascii_lowercase();
-    query.is_empty() || text.to_ascii_lowercase().contains(&query)
 }
 
 #[derive(Clone)]
@@ -64,10 +49,7 @@ fn rows(
                             value: level.value.clone(),
                         },
                         name: level.name.clone(),
-                        about: match level.value == effort.current.value {
-                            true => "current".to_string(),
-                            false => String::new(),
-                        },
+                        about: current_note(level.value == effort.current.value),
                         danger: false,
                         disabled: false,
                     })
@@ -126,47 +108,28 @@ fn rows(
 pub fn open(showing: &Showing, at_effort: bool) {
     let (choices, set) = (showing.choices, showing.set.clone());
     let has_effort = choices.with_untracked(|(_, effort)| effort.is_some());
-    horizon_ui::guest::modal(move |close| {
-        let (stage, set_stage) = signal(match (at_effort, has_effort) {
+    stages(
+        styles::MODEL_PICKER,
+        match (at_effort, has_effort) {
             (true, true) => Stage::Effort,
             _ => Stage::Providers,
-        });
-        let step = move |at: Stage| {
-            let (close, leaving, set) = (close.clone(), close.clone(), set.clone());
-            Picker {
-                // The rows, as the session's choices change while it is
-                // open.
-                rows: Callback::new(move |query: String| {
-                    choices.with(|(models, effort)| rows(at, &query, models, effort))
-                }),
-                on_pick: Callback::new(move |pick: Pick| match pick {
-                    Pick::Effort => set_stage.set(Stage::Effort),
-                    Pick::Provider(group) => set_stage.set(Stage::Models(group)),
-                    Pick::Set { option, value } => {
-                        close.close();
-                        set(option, Chosen::Value(value));
-                    }
-                }),
-                enter: "pick".to_string(),
-                prompt: "choose".into(),
-                nothing: Some("Nothing matches".into()),
-                // Escape steps back to the groups, and from there leaves.
-                escape: (
-                    match at {
-                        Stage::Providers => "close",
-                        _ => "back",
-                    }
-                    .to_string(),
-                    Some(Callback::new(move |()| match at {
-                        Stage::Providers => leaving.close(),
-                        _ => set_stage.set(Stage::Providers),
-                    })),
-                ),
+        },
+        "choose",
+        "Nothing matches",
+        // The rows, as the session's choices change while it is open.
+        move |at, query| choices.with(|(models, effort)| rows(at, &query, models, effort)),
+        move |pick, set_stage, close| match pick {
+            Pick::Effort => set_stage.set(Stage::Effort),
+            Pick::Provider(group) => set_stage.set(Stage::Models(group)),
+            Pick::Set { option, value } => {
+                close.close();
+                set(option, Chosen::Value(value));
             }
-        };
-        el("div").class(styles::MODEL_PICKER).children(
-            Accessor::from(move || vec![stage.get()])
-                .map_keyed(move |at| step(at.get_untracked()).view()),
-        )
-    });
+        },
+        // Escape steps back to the groups, and from there leaves.
+        |at| match at {
+            Stage::Providers => ("close", None),
+            _ => ("back", Some(Stage::Providers)),
+        },
+    );
 }

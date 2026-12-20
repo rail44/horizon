@@ -13,7 +13,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use super::turns::{
     ToolCallView, build_tool_call_views, group_into_turns, humanize_duration, receipt_summary,
@@ -118,13 +118,6 @@ pub fn adapt(
         },
         approvals,
     }
-}
-
-pub fn unix_epoch_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_millis() as u64)
-        .unwrap_or_default()
 }
 
 /// The plan the footer shows: the one that changed last with something

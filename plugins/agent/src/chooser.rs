@@ -8,16 +8,12 @@
 use horizon_components::PickerRow;
 
 use crate::agents::Agent;
+use crate::modal::holds;
 
 mod styles {
     horizon_ui::css_module! {"
         .agent-chooser { display: flex; flex-direction: column; width: 560px; max-height: 400px; }
     "}
-}
-
-fn holds(text: &str, query: &str) -> bool {
-    let query = query.trim().to_ascii_lowercase();
-    query.is_empty() || text.to_ascii_lowercase().contains(&query)
 }
 
 /// What a row picks.
