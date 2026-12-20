@@ -3,6 +3,7 @@ name = "horizon-flow"
 description = "A flow: sessions and a graph of steps asked of them, read and checked, and carried from step to step as what happened to it says. Knows no session and no extension; builds for wasm too."
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 publish = false
 
 [dependencies]

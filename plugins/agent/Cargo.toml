@@ -3,6 +3,7 @@ name = "horizon-agent-plugin"
 description = "The agent's client and its view, an extension: speaks ACP to the agent's program the shell starts, hosts the workspace's agent sessions, and provides them to other extensions."
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 publish = false
 
 # Built for `wasm32-wasip3` (`scripts/extensions.sh`); for any other

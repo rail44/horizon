@@ -6,6 +6,7 @@
 name = "horizon-agent-probe"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 
 [dependencies]
 horizon-wire = { path = "../horizon-wire" }

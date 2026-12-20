@@ -2,6 +2,7 @@
 name = "horizon-wiki"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 
 # The project wiki as an extension package (docs/project-wiki-design.md):
 # its store, pages, concept file, comment threads anchored with a subset of
