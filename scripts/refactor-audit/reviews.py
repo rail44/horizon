@@ -31,16 +31,24 @@ def valid_selector(target):
     )
 
 
+def report_functions(report):
+    return [*report["functions"], *report.get("unparsed_functions", [])]
+
+
+def is_unparsed(report, function):
+    return any(function is item for item in report.get("unparsed_functions", []))
+
+
 def index_functions(report):
     index = defaultdict(list)
-    for function in report["functions"]:
+    for function in report_functions(report):
         index[identity(function)].append(function)
     return index
 
 
 def matching_functions(report, target):
     return [
-        function for function in report["functions"]
+        function for function in report_functions(report)
         if family_identity(function) == family_identity(target)
         and ("variant" not in target or function.get("variant", "") == target["variant"])
     ]
@@ -139,6 +147,8 @@ def assess_reviews(report, ledger):
             state = "source_changed"
         elif any(sources.get(file) != digest for file, digest in review["related"].items()):
             state = "related_evidence_changed_or_absent"
+        elif is_unparsed(report, found[0]):
+            state = "unparsed"
         else:
             state = "evidence_unchanged"
         result.append({**review, "evidence": state})

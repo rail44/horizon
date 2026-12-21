@@ -202,14 +202,18 @@ class AnalyzerTests(unittest.TestCase):
         self.assertEqual({f["partition"] for f in both["functions"]}, {"production", "tests"})
 
     def test_function_rca_omits_is_reported_and_the_scan_completes(self):
-        (self.root / "src/unparsed.rs").write_text(
+        source = self.root / "src/unparsed.rs"
+        source.write_text(
             "fn measured() -> usize { 1 }\n"
             "fn logical_offsets(drawn: &str, logical: &str) -> impl Fn(usize) -> usize + use<> {\n"
-            "    let at = vec![0usize];\n"
+            "    let logical: Vec<char> = logical.chars().collect();\n"
+            "    let same = |a: char, b: char| a == b || (a.is_whitespace() && b.is_whitespace());\n"
+            "    let mut at = Vec::with_capacity(drawn.len() + 1);\n"
             "    let mut next = 0;\n"
             "    for character in drawn.chars() {\n"
+            "        at.extend(std::iter::repeat_n(next, character.len_utf8()));\n"
             "        let found =\n"
-            "            (next..(next + 3).min(logical.len())).find(|index| character == logical[*index]);\n"
+            "            (next..(next + 3).min(logical.len())).find(|index| same(character, logical[*index]));\n"
             "        if let Some(found) = found {\n"
             "            next = found + 1;\n"
             "        }\n"
@@ -218,13 +222,26 @@ class AnalyzerTests(unittest.TestCase):
             "    move |byte| at.get(byte).copied().unwrap_or(next)\n"
             "}\n"
         )
+        subprocess.run(
+            [
+                "rustc",
+                "--edition=2024",
+                "--crate-type=lib",
+                "--emit=metadata",
+                str(source),
+                "-o",
+                str(self.root / "unparsed.rmeta"),
+            ],
+            check=True,
+            capture_output=True,
+        )
         output, data = self.analyze()
         self.assertEqual(
             [
                 (f["file"], f["name"], f["start"], f["end"])
                 for f in data["unparsed_functions"]
             ],
-            [("src/unparsed.rs", "logical_offsets", 2, 14)],
+            [("src/unparsed.rs", "logical_offsets", 2, 17)],
         )
         self.assertEqual(
             {f["name"] for f in data["functions"] if f["file"] == "src/unparsed.rs"},

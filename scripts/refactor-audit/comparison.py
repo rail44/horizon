@@ -2,7 +2,7 @@
 
 import json
 
-from reviews import IDENTITY, identity, index_functions, matching_functions, read_report, select_function
+from reviews import IDENTITY, identity, index_functions, is_unparsed, matching_functions, read_report, select_function
 from tooling import AuditError, write_json
 
 METRICS = ("physical_code_lines", "cyclomatic", "cognitive")
@@ -34,7 +34,7 @@ def compatible(before, after):
 def measure(functions):
     return {
         "functions": len(functions),
-        **{key: max((row[key] for row in functions), default=0) for key in METRICS},
+        **{key: max((row.get(key, 0) for row in functions), default=0) for key in METRICS},
     }
 
 
@@ -84,13 +84,16 @@ def compare(before, after, mappings=()):
             "max_before": measure(sides[0]), "max_after": measure(sides[1]),
         })
     old, new = index_functions(before), index_functions(after)
-    changed, added, removed, ambiguous = [], [], [], []
+    changed, added, removed, ambiguous, unparsed = [], [], [], [], []
     for key in sorted(old.keys() | new.keys()):
         left = [] if key in matched_before else old.get(key, [])
         right = [] if key in matched_after else new.get(key, [])
         if len(left) > 1 or len(right) > 1:
             ambiguous.append({"identity": key, "before": left, "after": right})
         elif left and right:
+            if is_unparsed(before, left[0]) or is_unparsed(after, right[0]):
+                unparsed.append({"identity": key, "before": left[0], "after": right[0]})
+                continue
             delta = {metric: right[0][metric] - left[0][metric] for metric in METRICS}
             if any(delta.values()) or left[0].get("sha256") != right[0].get("sha256"):
                 changed.append({"before": left[0], "after": right[0], "delta": delta})
@@ -102,10 +105,11 @@ def compare(before, after, mappings=()):
         "schema_version": 1,
         "before_commit": before["commit"], "after_commit": after["commit"],
         "correspondences": groups, "changed": changed, "added": added, "removed": removed,
-        "ambiguous": ambiguous,
+        "ambiguous": ambiguous, "unparsed": unparsed,
         "counts": {
             side: {
                 "files": len(report["sources"]), "functions": len(report["functions"]),
+                "unparsed_functions": len(report.get("unparsed_functions", [])),
                 "clone_pairs": len(report["clones"]), "clone_groups": len(report["clone_groups"]),
             }
             for side, report in (("before", before), ("after", after))
@@ -138,7 +142,19 @@ def write_comparison(before_path, after_path, mapping_path, output, top):
     for row in sorted(result["changed"], key=lambda r: -abs(r["delta"]["cognitive"]))[:top]:
         fn = row["after"]
         lines.append(f"- `{fn['file']}:{fn['start']}` `{fn['owner']}::{fn['name']}`: cognitive {row['before']['cognitive']:g} → {fn['cognitive']:g}")
-    lines += ["", f"Added: {len(result['added'])}; removed: {len(result['removed'])}; ambiguous identities: {len(result['ambiguous'])}.",
+    if result["unparsed"]:
+        lines += ["", "## Unparsed functions", ""]
+        for row in result["unparsed"][:top]:
+            fn = row["after"]
+            sides = "/".join(
+                side
+                for side, report in (("before", before), ("after", after))
+                if is_unparsed(report, row[side])
+            )
+            lines.append(
+                f"- `{fn['file']}:{fn['start']}` `{fn['owner']}::{fn['name']}`: unparsed in {sides}"
+            )
+    lines += ["", f"Added: {len(result['added'])}; removed: {len(result['removed'])}; ambiguous identities: {len(result['ambiguous'])}; unparsed: {len(result['unparsed'])}.",
               "Full coordinates and unmatched functions: [comparison.json](comparison.json).", ""]
     (output / "summary.md").write_text("\n".join(lines))
     return result

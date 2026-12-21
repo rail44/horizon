@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from comparison import compare
-from reviews import assess_reviews, read_reviews, record_review, select_function, selector
+from reviews import assess_reviews, identity, read_reviews, record_review, select_function, selector
 from sources import exclude_nodes, partition
 from tooling import AuditError
 
@@ -71,6 +71,42 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(assess_reviews(changed, ledger)[0]["evidence"], "source_changed")
         changed["functions"] = []
         self.assertEqual(assess_reviews(changed, ledger)[0]["evidence"], "absent_from_scope")
+
+    def test_unparsed_function_is_neither_absent_nor_removed(self):
+        original = report()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "reviews.json"
+            record_review(original, selector(original["functions"][0]), "preserve", "Distinct lifecycle", [], path)
+            ledger = read_reviews(path)
+        unparsed = deepcopy(original)
+        unparsed["unparsed_functions"] = [
+            {
+                key: value
+                for key, value in function.items()
+                if key not in ("physical_code_lines", "cyclomatic", "cognitive")
+            }
+            for function in unparsed["functions"]
+        ]
+        unparsed["functions"] = []
+        self.assertEqual(assess_reviews(unparsed, ledger)[0]["evidence"], "unparsed")
+        for left, right in ((original, unparsed), (unparsed, original), (unparsed, unparsed)):
+            with self.subTest(before=left is unparsed, after=right is unparsed):
+                result = compare(left, right)
+                self.assertEqual(result["added"], [])
+                self.assertEqual(result["removed"], [])
+                self.assertEqual(result["changed"], [])
+                self.assertEqual(
+                    [row["identity"] for row in result["unparsed"]],
+                    [identity(original["functions"][0])],
+                )
+        mapping = [{
+            "label": "handle",
+            "before": [selector(original["functions"][0])],
+            "after": [selector(original["functions"][0])],
+        }]
+        result = compare(original, unparsed, mapping)
+        self.assertEqual(result["correspondences"][0]["max_after"]["functions"], 1)
+        self.assertEqual(result["correspondences"][0]["max_after"]["cognitive"], 0)
 
     def test_ambiguous_identity_is_never_silently_paired_or_reviewed(self):
         ambiguous = report()

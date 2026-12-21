@@ -142,11 +142,15 @@ def clone_groups(pairs, input_dir):
 
 
 def summary(report, output, root, top):
+    unparsed = report.get("unparsed_functions", [])
+    functions = f"{len(report['functions'])} named functions with metrics"
+    if unparsed:
+        functions += f" and {len(unparsed)} unparsed"
     lines = [
         "# Refactoring audit",
         "",
         f"Status: **{report['status']}**. Commit: `{report['commit']}`.",
-        f"Partition: `{report['selection']}`. {len(report['sources'])} files; {len(report['functions'])} named functions.",
+        f"Partition: `{report['selection']}`. {len(report['sources'])} files; {functions}.",
         "",
         "These are review entry points, not confirmed defects. Full coordinates, configuration, hashes, exclusions and commands: [report.json](report.json).",
         "",
@@ -164,14 +168,13 @@ def summary(report, output, root, top):
         file = row["file"]
         return f"[{label or file + ':' + str(row['start'])}]({quote(str(root / file), safe='/')}:{row['start']})"
 
-    unparsed = report.get("unparsed_functions", [])
     if unparsed:
-        lines += [
-            "## Functions RCA could not parse",
-            "",
-            "RCA did not report these Tree-sitter functions, so they have no metrics; the rest of the scan completed.",
-            "",
-        ]
+        note = (
+            "RCA did not report these Tree-sitter functions, so they have no metrics; the rest of the scan completed."
+            if report["status"] == "complete"
+            else "RCA did not report these Tree-sitter functions, so they have no metrics."
+        )
+        lines += ["## Functions RCA could not parse", "", note, ""]
         for fn in unparsed[:top]:
             lines.append(
                 f"- {location(fn)} `{fn['owner']}::{fn['name']}` lines {fn['start']}-{fn['end']}"

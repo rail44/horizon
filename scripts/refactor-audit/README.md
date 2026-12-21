@@ -34,22 +34,23 @@ Excluded bytes become spaces, retaining byte offsets and line numbers.
 Neither source files nor Git history are modified. Run outputs live under
 ignored `target/refactor-audit/<commit>-<time>-<id>/`:
 
-- `summary.md`: one compact row per region/partition, top clone groups, and
-  convention matches. `--top N` changes the number of groups/matches/history
-  pairs shown; it does not truncate JSON results.
+- `summary.md`: one compact row per region/partition, top clone groups,
+  convention matches, and unparsed functions. `--top N` changes the number of
+  groups/matches/unparsed functions/history pairs shown; it does not truncate
+  JSON results.
 - `report.json`: every named function's metrics, clone pairs/groups, rule
   matches, file coverage/exclusions, clone statistics, config, source/tool
   hashes, and commands.
 - `raw/` and `input/`: original tool output/stderr and the analyzed snapshot.
 
-Regions are shell domain directories, individual workspace crates, the agent
-workspace, and the extensions directory. RCA's function boundaries must agree
-with the independent Tree-sitter parse. A function RCA omits is listed under
-`unparsed_functions` in `report.json` and in the summary, without metrics,
-while the rest of the scan completes. Unsupported syntax, boundary
-disagreements, changed inputs, and tool failures produce `status: failed` and a
-nonzero exit code; partial output remains available. A completed scan is not a
-clean bill of health.
+Regions are shell domain directories, individual workspace crates, and the
+remaining top-level roots (`agent`, `plugins`, `duckdb-ext`, `benches`, `tests`,
+`scripts`). RCA's function boundaries must agree with the independent
+Tree-sitter parse. A function RCA omits is listed under `unparsed_functions` in
+`report.json` and in the summary, without metrics, while the rest of the scan
+completes. Unsupported syntax, boundary disagreements, changed inputs, and tool
+failures produce `status: failed` and a nonzero exit code; partial output remains
+available. A completed scan is not a clean bill of health.
 
 ## How the signals are produced
 
@@ -137,8 +138,8 @@ Use `--owner TYPE` for methods and, when needed, `--variant` with the exact
 `variant` value from the report. The report must identify exactly one function.
 The ledger retains its source fingerprint, reason, decision, and optional
 related-file hashes. A scan with `--reviews` reports unchanged evidence,
-changed code/dependencies, absent targets, or ambiguous identities; it never
-hides candidates. Unlisted dependencies are not checked. A preserved reason
+changed code/dependencies, absent targets, ambiguous identities, or functions
+RCA did not parse; it never hides candidates. Unlisted dependencies are not checked. A preserved reason
 is supporting evidence, not a fresh semantic review. `record` explicitly writes
 the requested ledger; `scan` and `compare` never edit sources or judgments.
 
@@ -153,8 +154,8 @@ The optional mapping is an array of `{label, before, after}` objects. Both sides
 are nonempty arrays of `{file, owner, name, partition}` selectors with an
 optional `variant`; `<free>` is the owner of free functions. List the extracted helpers as well as the entry
 point. The summary compares maxima across that group. Unmapped identities are
-compared only when unambiguous and otherwise remain added, removed, or
-ambiguous in `comparison.json`; moves and splits are never guessed. Changed
+compared only when unambiguous and otherwise remain added, removed, ambiguous,
+or unparsed in `comparison.json`; moves and splits are never guessed. Changed
 scope/settings require a fresh baseline. Metrics alone do not prove an
 improvement. Raw reports and comparison artifacts remain under `target/`.
 
