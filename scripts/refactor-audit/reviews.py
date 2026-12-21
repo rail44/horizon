@@ -36,7 +36,8 @@ def report_functions(report):
 
 
 def is_unparsed(report, function):
-    return any(function is item for item in report.get("unparsed_functions", []))
+    key = identity(function)
+    return any(identity(item) == key for item in report.get("unparsed_functions", []))
 
 
 def index_functions(report):

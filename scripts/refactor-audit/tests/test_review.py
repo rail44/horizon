@@ -1,11 +1,12 @@
 """Evidence freshness and comparisons must not turn changed scope into apparent progress."""
 
 from copy import deepcopy
+import json
 from pathlib import Path
 import tempfile
 import unittest
 
-from comparison import compare
+from comparison import compare, write_comparison
 from reviews import assess_reviews, identity, read_reviews, record_review, select_function, selector
 from sources import exclude_nodes, partition
 from tooling import AuditError
@@ -106,7 +107,29 @@ class ReviewTests(unittest.TestCase):
         }]
         result = compare(original, unparsed, mapping)
         self.assertEqual(result["correspondences"][0]["max_after"]["functions"], 1)
-        self.assertEqual(result["correspondences"][0]["max_after"]["cognitive"], 0)
+        self.assertIsNone(result["correspondences"][0]["max_after"]["cognitive"])
+        self.assertEqual(result["correspondences"][0]["max_after"]["unparsed_functions"], 1)
+        self.assertEqual(
+            [row["identity"] for row in result["unparsed"]],
+            [identity(original["functions"][0])],
+        )
+        self.assertEqual(result["counts"]["after"]["unparsed_functions"], 1)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            before_path, after_path = root / "before.json", root / "after.json"
+            mapping_path = root / "mapping.json"
+            before_path.write_text(json.dumps({
+                "schema_version": 1, "status": "complete", "errors": [], **original,
+            }))
+            after_path.write_text(json.dumps({
+                "schema_version": 1, "status": "complete", "errors": [], **unparsed,
+            }))
+            mapping_path.write_text(json.dumps(mapping))
+            write_comparison(before_path, after_path, mapping_path, root / "out", 5)
+            summary = (root / "out/summary.md").read_text()
+        self.assertIn("| handle | 1 / 1 | 6 / unparsed |", summary)
+        self.assertIn("unparsed in after", summary)
+        self.assertIn("unparsed: 1", summary)
 
     def test_ambiguous_identity_is_never_silently_paired_or_reviewed(self):
         ambiguous = report()

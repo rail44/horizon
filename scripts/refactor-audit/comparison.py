@@ -31,10 +31,12 @@ def compatible(before, after):
             raise AuditError(f"Cannot compare different {name} executables")
 
 
-def measure(functions):
+def measure(report, functions):
+    measured = [row for row in functions if not is_unparsed(report, row)]
     return {
         "functions": len(functions),
-        **{key: max((row.get(key, 0) for row in functions), default=0) for key in METRICS},
+        "unparsed_functions": len(functions) - len(measured),
+        **{key: max((row[key] for row in measured), default=None) for key in METRICS},
     }
 
 
@@ -81,26 +83,31 @@ def compare(before, after, mappings=()):
             sides.append(functions)
         groups.append({
             "label": mapping["label"], "before": sides[0], "after": sides[1],
-            "max_before": measure(sides[0]), "max_after": measure(sides[1]),
+            "max_before": measure(before, sides[0]), "max_after": measure(after, sides[1]),
         })
     old, new = index_functions(before), index_functions(after)
     changed, added, removed, ambiguous, unparsed = [], [], [], [], []
     for key in sorted(old.keys() | new.keys()):
-        left = [] if key in matched_before else old.get(key, [])
-        right = [] if key in matched_after else new.get(key, [])
+        all_left, all_right = old.get(key, []), new.get(key, [])
+        left = [] if key in matched_before else all_left
+        right = [] if key in matched_after else all_right
         if len(left) > 1 or len(right) > 1:
             ambiguous.append({"identity": key, "before": left, "after": right})
         elif left and right:
             if is_unparsed(before, left[0]) or is_unparsed(after, right[0]):
                 unparsed.append({"identity": key, "before": left[0], "after": right[0]})
-                continue
-            delta = {metric: right[0][metric] - left[0][metric] for metric in METRICS}
-            if any(delta.values()) or left[0].get("sha256") != right[0].get("sha256"):
-                changed.append({"before": left[0], "after": right[0], "delta": delta})
+            else:
+                delta = {metric: right[0][metric] - left[0][metric] for metric in METRICS}
+                if any(delta.values()) or left[0].get("sha256") != right[0].get("sha256"):
+                    changed.append({"before": left[0], "after": right[0], "delta": delta})
         elif left:
             removed.extend(left)
         elif right:
             added.extend(right)
+        elif len(all_left) == 1 and len(all_right) == 1 and (
+            is_unparsed(before, all_left[0]) or is_unparsed(after, all_right[0])
+        ):
+            unparsed.append({"identity": key, "before": all_left[0], "after": all_right[0]})
     return {
         "schema_version": 1,
         "before_commit": before["commit"], "after_commit": after["commit"],
@@ -133,11 +140,22 @@ def write_comparison(before_path, after_path, mapping_path, output, top):
              "| Scope | Before | After |", "| --- | ---: | ---: |"]
     for key in result["counts"]["before"]:
         lines.append(f"| {key} | {result['counts']['before'][key]} | {result['counts']['after'][key]} |")
+    def metric_cell(measure, key):
+        value = measure[key]
+        if value is None:
+            return "unparsed"
+        if measure["unparsed_functions"]:
+            return f"{value:g} (+{measure['unparsed_functions']} unparsed)"
+        return f"{value:g}"
+
     lines += ["", "## Explicit correspondences", "", "| Responsibility | Functions before/after | Cognitive max before/after |", "| --- | --- | --- |"]
     for group in result["correspondences"]:
         left, right = group["max_before"], group["max_after"]
         label = group["label"].replace("|", "\\|").replace("\n", " ")
-        lines.append(f"| {label} | {left['functions']} / {right['functions']} | {left['cognitive']:g} / {right['cognitive']:g} |")
+        lines.append(
+            f"| {label} | {left['functions']} / {right['functions']} | "
+            f"{metric_cell(left, 'cognitive')} / {metric_cell(right, 'cognitive')} |"
+        )
     lines += ["", "## Changed functions", ""]
     for row in sorted(result["changed"], key=lambda r: -abs(r["delta"]["cognitive"]))[:top]:
         fn = row["after"]
