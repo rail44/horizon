@@ -19,7 +19,8 @@ pub(crate) struct Range<K> {
     range: (usize, usize),
     heights: HashMap<K, f64>,
     guess: (f64, (usize, usize)),
-    /// Whether the list grew when it was last listed.
+    /// Whether the list grew since the box was last seen laid out with
+    /// it.
     grew: bool,
     /// Whether the box follows the list's end.
     pub following: bool,
@@ -74,7 +75,10 @@ impl<K: Eq + Hash + Clone> Range<K> {
     pub fn listed(&mut self, keys: Vec<K>, view_height: Option<f64>) -> (usize, usize) {
         let count = keys.len();
         let grown = count > self.order.len();
-        self.grew = grown;
+        // (Listed again before a layout, as it is for each reader of the
+        // list, it is still grown: where the box was seen is of the list
+        // before.)
+        self.grew |= grown;
         let first = self.order.is_empty();
         self.order = keys;
         let (mut start, mut end) = self.range;
@@ -102,6 +106,11 @@ impl<K: Eq + Hash + Clone> Range<K> {
             true => self.at_end(Some(view_height)),
             false => self.wanted(seen, view_height),
         }
+    }
+
+    /// The box was seen laid out with the list as it is.
+    pub fn seen(&mut self) {
+        self.grew = false;
     }
 
     /// The range at the list's end that fills a box `view_height` tall,
@@ -237,10 +246,26 @@ mod tests {
     }
 
     #[test]
+    fn a_list_following_its_end_listed_twice_as_it_grows_is_relisted_at_its_end() {
+        // A pane opened on a session read back: laid out empty, at the
+        // top, then given all of it, listed once for each reader.
+        let mut range = Range::new(true);
+        range.listed(keys(0), None);
+        range.seen();
+        range.listed(keys(287), Some(VIEW));
+        range.listed(keys(287), Some(VIEW));
+        let (start, end) = range.relisted(0., VIEW);
+        assert_eq!(end, 287);
+        // The box and the overdraw above it, of the first guess.
+        assert_eq!(start, 287 - 10);
+    }
+
+    #[test]
     fn a_list_following_its_end_that_did_not_grow_is_relisted_where_it_was_seen() {
         let mut range = Range::new(true);
         range.listed(keys(60), None);
         laid_out(&mut range, 100.);
+        range.seen();
         range.listed(keys(60), Some(VIEW));
         // Seen short of the end worked out from the heights, as a box
         // with padding is: the range is of where it was seen.

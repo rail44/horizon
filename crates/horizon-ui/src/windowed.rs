@@ -217,6 +217,7 @@ pub fn windowed<T>(
             state.anchor = None;
         }
         state.seen = (at, end_of_scroll);
+        state.range.seen();
 
         let wanted_blanks = state.range.blanks();
         if wanted_blanks != state.blanks {
