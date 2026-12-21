@@ -1,10 +1,11 @@
-//! What both runtime clients share: the per-runtime control handle,
-//! the establishment deadlines and their classification, and the
-//! drained-daemon probe; plus the remoc connect prelude and per-call
-//! deadline wrapper the terminald client uses.
+//! What the terminal client shares across its modules: the per-runtime
+//! control handle, the establishment deadlines and their classification,
+//! and the drained-daemon probe; plus the remoc connect prelude and
+//! per-call deadline wrapper.
 //!
-//! Each runtime has its own connection, op queue, and [`RuntimeControl`].
-//! Protocol-specific code lives in [`super::agent`] and [`super::terminal`].
+//! The crate is the terminal client alone (`horizon-terminald`, see
+//! [`crate::TerminaldHandle`]); protocol-specific code lives in
+//! [`super::terminal`].
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex};
@@ -20,19 +21,21 @@ use tokio::task::JoinHandle;
 use super::DRAIN_EXIT_TIMEOUT;
 
 /// The bound on the whole establishment sequence — for terminald the chmux
-/// handshake, base-channel handover, and the `hello` rtc call; for the
-/// agent the ACP `initialize`. A healthy daemon completes it in milliseconds;
-/// what this bounds is the *cross-generation* case: a still-running JSONL daemon
+/// handshake, base-channel handover, and the `hello` rtc call. A healthy
+/// daemon completes it in milliseconds; what this bounds is the
+/// *cross-generation* case: a still-running JSONL daemon
 /// blocks in `read_line` waiting for a newline our chmux hello never
 /// contains (measured — the v9 pre-hello loop is *silent* against chmux
 /// bytes), so it presents as this timeout — never chmux's own raw 60 s
 /// `ChMux(Timeout)`.
 const ESTABLISH_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// How long a runtime waits on its daemon: to answer while a connection
-/// is established ([`ESTABLISH_TIMEOUT`]), and to go away once drained
-/// ([`DRAIN_EXIT_TIMEOUT`]). A test passes shorter ones
-/// (`AgentAcpHandle::start_within`).
+/// How long the terminal client waits on its daemon: to answer while a
+/// connection is established ([`ESTABLISH_TIMEOUT`]), and to go away once
+/// drained ([`DRAIN_EXIT_TIMEOUT`]). A caller that needs shorter ones
+/// passes them to `RuntimeControl::new` or to the recovery helpers in
+/// `terminal` (`hand_over_stale_terminald`, `drain_stale_terminald`);
+/// `TerminaldHandle` uses the defaults.
 #[derive(Clone, Copy, Debug)]
 pub struct Timeouts {
     pub establish: Duration,
@@ -55,7 +58,8 @@ impl Default for Timeouts {
 pub(super) const SILENCE_MISMATCH_THRESHOLD: u32 = 3;
 
 /// Deadline for one established call; a timeout leaves the connection live.
-/// Agent session calls can wait seconds for the agent to replay its event log.
+/// A PTY spawn is bounded separately and longer (`CREATE_TERMINAL_TIMEOUT` in
+/// `terminal`).
 pub(super) const OP_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// One daemon connection's control block: cancellation and establishment
@@ -151,9 +155,8 @@ pub(super) enum StreamEnd {
         message: String,
     },
     /// The daemon answered the handshake with an explicit version mismatch
-    /// (terminald's `hello` range rejection, the agent's `initialize`
-    /// protocol-version mismatch). Recoverable via a `drain`; consumes
-    /// the recovery budget.
+    /// (terminald's `hello` range rejection). Recoverable via a `drain`;
+    /// consumes the recovery budget.
     VersionRejected {
         message: String,
     },
@@ -217,9 +220,9 @@ pub(super) struct Connected<C> {
 /// The client half of [`horizon_wire::daemon::serve_connection`], and the
 /// only part of an establishment that is genuinely domain-free: connect
 /// remoc over `stream`, take the hub client the daemon hands over on the
-/// base channel, and set the rtc size caps. Both runtimes then diverge at
-/// their own `hello` — a different call on a different hub, answered by a
-/// different reply — which is why this stops one leg short of it.
+/// base channel, and set the rtc size caps. The terminal client then runs
+/// its own `hello` — the terminal hub's call, answered by its reply — which
+/// is why this stops one leg short of it.
 ///
 /// Every leg is bounded by one shared deadline ([`establish_timeout`], the
 /// client-side counterpart of the server's `CONNECT_TIMEOUT`): a daemon
@@ -292,7 +295,7 @@ where
 /// Connects only far enough to receive a hub for a recovery drain. There
 /// is no `hello`: this path is used because negotiation already failed.
 /// The deadline, failure-path task cleanup and rtc size caps are
-/// [`connect_hub`]'s; whether to drain remains each client's decision.
+/// [`connect_hub`]'s; whether to drain remains the caller's decision.
 pub(super) async fn establish_for_drain<C>(
     stream: tokio::net::UnixStream,
     daemon: &str,

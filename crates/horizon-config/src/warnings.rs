@@ -17,14 +17,14 @@
 //! that one shared call site.
 
 /// One config-file top-level section this module validates.
-struct Section {
-    name: &'static str,
+pub(crate) struct Section {
+    pub(crate) name: &'static str,
     /// Keys some section's typed `Raw*Config` still reads. Anything else in
     /// this section's table is a probable typo.
     known_keys: &'static [&'static str],
 }
 
-const SECTIONS: &[Section] = &[
+pub(crate) const SECTIONS: &[Section] = &[
     Section {
         name: "terminal",
         known_keys: &["font_size"],
@@ -40,12 +40,12 @@ const SECTIONS: &[Section] = &[
 ];
 
 /// Keys a single `[grants.extension.<name>]` entry recognizes.
-const EXTENSION_GRANT_KEYS: &[&str] = &["fetch", "start"];
+pub(crate) const EXTENSION_GRANT_KEYS: &[&str] = &["fetch", "start"];
 
 /// Every top-level key [`super::RawConfig`] reads. Anything else at the top
 /// level (including a removed key such as `default_provider` or
 /// `auxiliary_provider`) is a probable typo.
-const TOP_LEVEL_KEYS: &[&str] = &[
+pub(crate) const TOP_LEVEL_KEYS: &[&str] = &[
     "terminal",
     "ui",
     "keybindings",

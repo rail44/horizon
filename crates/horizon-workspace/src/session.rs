@@ -95,11 +95,12 @@ impl Workspace {
 
     /// Overwrites a session's title with a content-derived one -- the seam
     /// every per-session model pushes through (a terminal's OSC 0/2 title
-    /// and its reset, an agent's first user message; the shell's
-    /// `wire_session_title_updates` pump is the single caller). `None`
-    /// means the source retracted its title, restoring
-    /// [`WorkspaceSession::fallback_title`]. Returns whether the model changed, so a
-    /// source re-reporting a known title costs no persistence/repaint.
+    /// and its reset, an agent's first user message; the shell's reports
+    /// pump in `src/workspace/mod.rs` and the hosted summary in
+    /// `src/workspace/hosted.rs` are the callers). `None` means the source
+    /// retracted its title, restoring [`WorkspaceSession::fallback_title`].
+    /// Returns whether the model changed, so a source re-reporting a known
+    /// title costs no persistence/repaint.
     pub fn set_session_derived_title(
         &mut self,
         session_id: SessionId,

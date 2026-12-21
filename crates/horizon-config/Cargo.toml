@@ -16,4 +16,7 @@ toml = { version = "1", features = ["preserve_order"] }
 workspace = true
 
 [dev-dependencies]
+# The example-file drift guard checks that every core command id is named
+# in `config.example.toml`.
+horizon-workspace = { path = "../horizon-workspace" }
 uuid = { version = "1.18", features = ["v4"] }

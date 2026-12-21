@@ -90,11 +90,15 @@ font_size = 13.0
 # split-right (opens the palette's view chooser for a new pane on the right of
 # the pane or tab group under the cursor), split-down, split-left, split-up
 # (the same, below, on the left, above), new-tab (opens the chooser to open a
-# new tab in the tab group the cursor is in), focus-next-pane,
-# close-active-pane,
+# new tab in the tab group the cursor is in), move-to-tab (moves the pane
+# under the cursor into another tab, or a new tab of its group, chosen from a
+# list), focus-next-pane, close-active-pane,
 # close-active-tab, terminate-active-session, terminate-all-detached-sessions,
 # reload-terminal-runtime (hands the terminals to a
-# rebuilt horizon-terminald; they go on), reload-config, manage-sessions
+# rebuilt horizon-terminald; they go on), reload-config,
+# apply-layout (puts the workspace in one of the config file's layouts,
+# chosen from a list of their names), reset-extensions (lets go of the
+# extensions `horizon extension use` put in from their files), manage-sessions
 # (the list of sessions over the workspace; a command of the sessions
 # extension), open-terminal-in-session-directory,
 # open-board,
@@ -129,8 +133,10 @@ font_size = 13.0
 # chord that enters workspace mode (`ctrl+'` by default -- see
 # `docs/workspace-mode-design.md`).
 #
-# An unparsable chord or an unrecognized command id is warned about on
-# stderr and skipped — never a startup failure.
+# An unparsable chord is warned about on stderr and skipped. A command id
+# that names no command is kept, and when its chord is pressed it is warned
+# about on stderr (once for each name) and the key goes to the view with the
+# focus. Neither is ever a startup failure.
 # ---------------------------------------------------------------------------
 [keybindings]
 # "ctrl+shift+t" = "new-tab"
@@ -205,6 +211,25 @@ yellow = "#e5c07b"
 blue = "#61afef"
 magenta = "#c678dd"
 cyan = "#56b6c2"
+
+# ---------------------------------------------------------------------------
+# [grants.extension.<name>] — what the extension of that name may reach
+# outside the page (docs/extension-boundary-design.md, "What an extension
+# reaches outside, and who permits it"). The extension's manifest says what
+# it reaches (`access`); this is its person's permission. Horizon writes
+# here what a person permits when asked, and reads it at startup and by
+# `Reload Config`.
+#
+#   fetch — the hosts it fetches from, each by its name (the lowercase host,
+#           no port), e.g. "cdn.agentclientprotocol.com". A redirect to
+#           another host asks for that host too.
+#   start — the programs it starts, each by its name as a command writes it,
+#           e.g. "npx".
+#
+# [grants.extension.agent]
+# fetch = ["cdn.agentclientprotocol.com"]
+# start = ["npx"]
+# ---------------------------------------------------------------------------
 
 # ---------------------------------------------------------------------------
 # [extension.<name>] — each extension's own settings: a table only that

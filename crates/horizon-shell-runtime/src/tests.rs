@@ -1,11 +1,8 @@
-//! Client-runtime tests against in-process fake daemons, each served over
-//! the transport production uses: a fake remoc `TerminalHub` for
-//! `horizon-terminald` here (`Connect::io` + the rtc `*ServerShared`,
-//! Postbag codec), and a fake ACP v2 agent for `rad-agent` in
-//! [`agent`]. Each fake records every call, so tests drive updates and
-//! observe commands. The tests that matter most for the terminald split
-//! run *both* runtimes at once and prove they are independent — routing
-//! per call site, and a drain of one leaving the other's sessions live.
+//! Client-runtime tests against in-process fake `horizon-terminald` hubs,
+//! each served over the transport production uses: a fake remoc
+//! `TerminalHub` here (`Connect::io` + the rtc `*ServerShared`, Postbag
+//! codec). Each fake records every call, so tests drive updates and
+//! observe commands.
 //!
 //! Adoption condition 3 note: the client half of every stream here is polled
 //! by the runtime's own dedicated thread (`spawn`/`spawn_test_stream`), so
@@ -18,7 +15,7 @@
 //!
 //! Socket-based cases use `connection`'s connect-only test implementation.
 //! A listener gap during simulated recovery must not start a real daemon;
-//! process spawning is covered separately by the daemon e2e suites.
+//! process spawning is covered separately by the daemon e2e suite.
 
 mod spawn_isolation;
 
@@ -315,11 +312,8 @@ async fn recv_output(events: crossbeam_channel::Receiver<TerminalUpdate>, bytes:
     }
 }
 
-/// The client-side half of the split's central claim: the two daemons are
-/// separate route tables, so an agent-runtime failure never reaches a
-/// terminal pane. Before the split one `Routes` served both, and
-/// `connection_failed` fanned a `TerminalUpdate::Error` out to every
-/// terminal.
+/// A start returns before the connection is up, and a terminal created
+/// before the handshake completes is dispatched once it does.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn start_returns_before_the_connection_and_a_queued_create_arrives_after() {
     let (client, server) = tokio::io::duplex(64 * 1024);

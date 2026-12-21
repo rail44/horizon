@@ -8,10 +8,9 @@
 //! by whichever process happens to host the Unix socket listener and by
 //! every CLI/client that speaks to it. Nothing in this crate depends on
 //! Horizon's workspace/session types (`SessionEntry`, `State`, ... below are
-//! plain DTOs the app side fills in from its own internal state) or on
-//! `crates/horizon-agent` -- this is a sibling contract with its own
-//! version, not a shared one (workspace control and agent session hosting
-//! are different domains that evolve independently).
+//! plain DTOs the app side fills in from its own internal state). This is a
+//! self-contained contract with its own version; the agent speaks ACP and
+//! has no versioned wire of its own.
 //!
 //! **No tokio.** Transport is synchronous `std` I/O: the future in-process
 //! listener runs on a dedicated OS thread (not the async runtime Horizon

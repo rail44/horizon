@@ -4,9 +4,7 @@
 //! thread, and CLI clients are synchronous processes).
 //!
 //! Generic over `std::io::{Write, BufRead}` rather than any concrete
-//! transport (a Unix socket, a pipe, an in-memory buffer in tests) --
-//! mirrors `horizon-agent::wire`'s guardrail of staying generic over
-//! `tokio::io::{AsyncBufRead, AsyncWrite}` for the same reason: nothing
+//! transport (a Unix socket, a pipe, an in-memory buffer in tests): nothing
 //! here should have to change if the future session daemon accepts
 //! connections differently than the in-process listener does today.
 
@@ -19,11 +17,11 @@ use crate::contract::{
     Query, Rejected, Sessions, State, Workspace,
 };
 
-/// Explicit, non-panicking failure modes for [`read_envelope`]. Unlike
-/// `horizon-agent::wire::WireError`, there is no `UnknownKind` variant here:
-/// an unrecognized `kind` is not a read failure in this contract, it decodes
-/// to [`EnvelopeBody::Unknown`] instead (see that variant's doc comment) --
-/// the forward-compatibility guarantee the design doc asks for.
+/// Explicit, non-panicking failure modes for [`read_envelope`]. There is no
+/// `UnknownKind` variant: an unrecognized `kind` is not a read failure in
+/// this contract, it decodes to [`EnvelopeBody::Unknown`] instead (see that
+/// variant's doc comment) -- the forward-compatibility guarantee the design
+/// doc asks for.
 #[derive(Debug, thiserror::Error)]
 pub enum WireError {
     #[error("io error: {0}")]

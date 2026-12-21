@@ -3,11 +3,10 @@
 //! integration test.
 //!
 //! It exists because a `tests/*.rs` file is its own binary crate, so the
-//! suites that spawn these binaries -- `crates/horizon-terminald/tests/e2e.rs`
-//! and that crate's `tests/latency_probe.rs` -- have no other way to share
-//! code: binary resolution, spawn-with-retry, connect-with-retry,
-//! wait-for-exit, and the agent's hermeticity contract (terminald's suite
-//! spawns a real agent for the split's acceptance test).
+//! suite that spawns these binaries -- `crates/horizon-terminald/tests/e2e.rs`
+//! -- has no other way to share code: binary resolution, spawn-with-retry,
+//! connect-with-retry, wait-for-exit, and the agent's hermeticity contract
+//! (terminald's suite spawns a real agent for the split's acceptance test).
 //!
 //! The seam this crate draws is deliberately narrow. It owns process-level
 //! concerns -- finding a binary, spawning it, cleaning up after it, and

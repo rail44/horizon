@@ -19,7 +19,8 @@
 //! terminald may be an older binary than the UI that connects to it, and the
 //! only honest response to a below-the-schema mismatch is a clean refusal
 //! naming `Reload Terminal Runtime` — never silent misbehavior (the tmux 3.6
-//! lesson; decision 6, implemented client-side in `src/runtime/`).
+//! lesson; decision 6, implemented client-side in
+//! `crates/horizon-shell-runtime`).
 //!
 //! **No persistence, no readiness gate.** This daemon owns
 //! no event log and no DuckDB projection, so there is nothing to resume at
@@ -30,13 +31,13 @@
 //!
 //! **Dependency-graph note.** No agent crate appears anywhere in this
 //! binary's graph -- `cargo tree -p horizon-terminald -e normal` has
-//! neither `horizon-agent` nor libduckdb. The socket-path convention it
+//! neither an agent crate nor libduckdb. The socket-path convention it
 //! used to reach into `horizon-agent` for lives in `horizon-wire`, the
 //! domain-free foundation, and `TerminalHub` itself is in
 //! `horizon_terminal_core::wire`.
-//! (`tests/e2e.rs` alone dev-depends on `horizon-agent`: the split's
-//! acceptance property is that restarting a *real* `rad-agent`
-//! leaves this daemon's PTYs alive.)
+//! (`tests/e2e.rs` spawns a *real* `rad-agent` through
+//! `horizon-daemon-testkit`: the split's acceptance property is that
+//! restarting it leaves this daemon's PTYs alive.)
 
 mod handover;
 mod hub;

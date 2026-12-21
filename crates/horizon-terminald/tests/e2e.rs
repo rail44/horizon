@@ -8,10 +8,12 @@
 //! v17 terminald split (`docs/terminald-split-design.md`), plus the split's
 //! **acceptance test**:
 //! [`an_agent_restart_leaves_a_live_terminald_session_attachable`]
-//! spawns *both* daemons and proves that the whole agent restart
-//! sequence — graceful drain, process exit, respawn — leaves a terminald
-//! session attachable with its retained frame and a live shell. That is the
-//! property the split exists for, and the one thing no unit test can show.
+//! spawns a real `horizon-terminald` and a real `rad-agent` (through
+//! `horizon-daemon-testkit`) and proves that an agent restart — closing its
+//! connection, the process exiting, a fresh one starting on the same
+//! session logs — leaves a terminald session attachable with its retained
+//! frame and a live shell. That is the property the split exists for, and
+//! the one thing no unit test can show.
 //!
 //! The tests use a multi-thread runtime because the remoc chmux mux task
 //! must be polled concurrently with the test's own awaits (adoption
@@ -547,11 +549,11 @@ async fn terminal_spawn_uses_fallback_and_source_session_cwds() {
 /// (proven by making the same PTY echo a *new* marker afterwards).
 ///
 /// Before the split this was impossible by construction: one process owned
-/// both, and its drain killed every PTY. The test is deliberately end-to-end over
-/// two real daemons on two real sockets, because that separation is the
-/// whole deliverable — the client-side half is pinned separately in
-/// `src/runtime/tests.rs`
-/// (`draining_the_agent_runtime_leaves_the_terminal_runtime_untouched`).
+/// both, and its drain killed every PTY. The test is deliberately end-to-end
+/// over a real `horizon-terminald` on a real socket and a real `rad-agent`,
+/// because that separation is the whole deliverable — the client-side half
+/// (dropping the terminal runtime never drains its daemon) is pinned
+/// separately in `crates/horizon-shell-runtime`'s tests.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_agent_restart_leaves_a_live_terminald_session_attachable() {
     let terminald = spawn_terminald();

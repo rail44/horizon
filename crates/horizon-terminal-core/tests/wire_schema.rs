@@ -1,7 +1,7 @@
 //! The **terminal** wire-schema artifact's generator and drift check — the
-//! sibling of `crates/horizon-board/tests/wire_schema.rs`, and the reason the
-//! terminal slice's append-only discipline
-//! (`docs/terminald-split-design.md` decision 5) is diff-visible on its own.
+//! only wire-schema artifact there is — and the reason the terminal slice's
+//! append-only discipline (`docs/terminald-split-design.md` decision 5) is
+//! diff-visible on its own.
 //! Every type that crosses `horizon-terminald`'s socket derives
 //! `schemars::JsonSchema`; this test regenerates the document from those
 //! live types and fails on any drift from
@@ -29,9 +29,9 @@
 //!   events, `TerminalCommand`). Since v22 there is no frame channel.
 //!
 //! The negotiation half (`ClientHello`, `VersionRange`, `HubError`) is
-//! `horizon-wire`'s and appears in the log artifact too — identically, by
-//! construction: the generators share `horizon_wire::schema_check`'s sort
-//! helper, so the shared `$defs` stay byte-comparable.
+//! `horizon-wire`'s; it is collected under `$defs` alongside this crate's
+//! types, sorted by `horizon_wire::schema_check::sort_object_keys` so the
+//! artifact stays byte-stable.
 
 use std::path::PathBuf;
 

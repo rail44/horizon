@@ -33,7 +33,7 @@ pub fn scratch_file(tag: &str, extension: &str) -> PathBuf {
 ///
 /// This is the *plain* case: a daemon whose only scratch state is its
 /// socket. `rad-agent` has persistence paths and gets its own
-/// handle, [`crate::AgentAcpProcess`].
+/// handle, [`crate::AgentProcess`].
 pub struct DaemonProcess {
     pub child: Child,
     pub socket_path: PathBuf,

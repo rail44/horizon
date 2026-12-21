@@ -10,16 +10,13 @@ use serde::{Deserialize, Serialize};
 /// The control-plane vocabulary version this build speaks, carried in every
 /// [`Envelope::v`] and checked structurally by [`crate::wire::read_envelope`]
 /// -- an envelope from an incompatible wire format can't be assumed to parse
-/// into today's [`EnvelopeBody`] shapes. This is a *separate* version from
-/// `horizon-agent::wire::CONTRACT_VERSION`: workspace control and agent
-/// session hosting are sibling contracts that evolve independently (see the
-/// design doc's "Contract" decision).
+/// into today's [`EnvelopeBody`] shapes. The agent speaks ACP and has no
+/// versioned wire of its own, so this is the control plane's version alone
+/// (see the design doc's "Contract" decision).
 ///
 /// [`Hello::control_version`] carries the same number again, but as a
 /// semantic handshake value the receiving side is free to compare with its
-/// own policy (e.g. reject) -- the two checks are kept separate, mirroring
-/// `horizon-agent::wire`'s `CONTRACT_VERSION`/`Hello::contract_version`
-/// split.
+/// own policy (e.g. reject) -- the two checks are kept separate.
 pub const CONTROL_VERSION: u32 = 1;
 
 /// One newline-delimited control-plane message: `{"v":1,"id":..,"kind":..,
@@ -32,9 +29,7 @@ pub const CONTROL_VERSION: u32 = 1;
 ///
 /// A single envelope type carries both directions (requests and responses
 /// share one `body` vocabulary, see [`EnvelopeBody`]) because a connection
-/// only ever expects one direction's variants in each read -- same as
-/// `horizon-agent::wire::Envelope` mixing client- and server-authored
-/// `Control` messages on one wire.
+/// only ever expects one direction's variants in each read.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Envelope {
     pub v: u32,
@@ -57,9 +52,7 @@ impl Envelope {
 /// The envelope's `kind`/`payload` pair, adjacently tagged
 /// (`{"kind":"invoke","payload":{..}}`). Deserializing needs the version
 /// check *before* picking which type to decode `payload` as, so reading is
-/// hand-rolled in [`crate::wire::read_envelope`] rather than derived --
-/// mirroring `horizon-agent::wire::EnvelopeBody`, which only derives
-/// [`Serialize`] for the same reason.
+/// hand-rolled in [`crate::wire::read_envelope`] rather than derived.
 ///
 /// Request kinds (client -> server) are [`EnvelopeBody::Hello`],
 /// [`EnvelopeBody::Invoke`], [`EnvelopeBody::Query`]. Response kinds
@@ -186,8 +179,8 @@ pub struct ExtensionEntry {
 }
 
 /// Reply to `Query { what: "workspace" }`: the workspace's tabs, panes and
-/// sessions as the agent's `workspace_snapshot` tool reads them
-/// (`horizon_workspace::snapshot::workspace_snapshot`).
+/// sessions as the shell's control query reads them (`src/workspace/control.rs`,
+/// over `horizon_workspace::snapshot::workspace_snapshot`).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Workspace {
     pub snapshot: serde_json::Value,

@@ -59,9 +59,9 @@ pub const LIST_ACTIVE_BLEND_RATIO: f32 = 0.1;
 // seed like any other.
 
 /// `text_contrast`'s floor -- WCAG 2.x AA's normal-text contrast
-/// threshold. No knob value may go below it. `pub`: the theme
-/// settings view's contrast slider (`theme_settings::seed`) reads this as
-/// its own clamp/range floor rather than duplicating the number.
+/// threshold. No knob value may go below it. `pub`: the theme settings
+/// view's contrast slider (`plugins/theme-settings/src/view.rs`) reads this
+/// as its range floor rather than duplicating the number.
 pub const TEXT_CONTRAST_FLOOR: f64 = 4.5;
 /// `text_contrast`'s ceiling -- WCAG's own maximum possible ratio (pure
 /// black on pure white). `pub`, see [`TEXT_CONTRAST_FLOOR`].
@@ -154,24 +154,19 @@ pub struct Scheme {
     pub diff_removed_surface: u32,
     pub diff_removed_text: u32,
     pub surface_panel: u32,
-    /// The tab strip's own chrome background (`tab_bar`/
-    /// `tab_bar.segmented` in [`gpui_component_theme_config`]) -- a
-    /// neutral-ladder step from `background` toward `foreground`
-    /// (`SURFACE_CHROME_STEP`); the segmented track's existing
-    /// contrast-blend toward `surface_panel`
-    /// (`SEGMENTED_TRACK_BLEND_RATIO`) is computed from *this* role.
+    /// The tab strip's own chrome background -- a neutral-ladder step from
+    /// `background` toward `foreground` (`SURFACE_CHROME_STEP`).
+    /// `horizon_theme_css::Theme::variables` emits it as `--border-subtle`
+    /// and blends it halfway toward `surface_panel` for the tab strip's
+    /// track (`--tab-track`).
     pub surface_chrome: u32,
-    /// The *intended, on-screen* selected-row highlight for
-    /// gpui-component's `List` (the command palette / session manager /
-    /// view chooser rows): a blend of `background` toward the resolved
-    /// `accent` (`LIST_ACTIVE_BLEND_RATIO`) -- unlike every other role in
-    /// the neutral-ladder group above, `surface_selected` stays
-    /// accent-anchored rather than stepping toward `foreground`. This
-    /// value is what a person should actually see; [`gpui_component_theme_config`]
-    /// does NOT project it to `list.active.background` verbatim -- see
-    /// [`invert_list_active_clamp`] for why and how it compensates. Purely
-    /// derived since 2026-07-16 -- no longer independently overridable via
-    /// a `surface_selected` key.
+    /// The selected-row highlight: a blend of `background` toward the
+    /// resolved `accent` (`LIST_ACTIVE_BLEND_RATIO`) -- unlike every other
+    /// role in the neutral-ladder group above, `surface_selected` stays
+    /// accent-anchored rather than stepping toward `foreground`.
+    /// `horizon_theme_css::Theme::variables` emits it as `--selected`.
+    /// Purely derived since 2026-07-16 -- no longer independently
+    /// overridable via a `surface_selected` key.
     pub surface_selected: u32,
     /// A subtle separator line: a neutral-ladder step from `background`
     /// toward `foreground` (`BORDER_STEP`). Purely derived since
@@ -195,9 +190,8 @@ pub struct Scheme {
 
 impl Scheme {
     /// The scheme's own polarity, purely from `background`'s perceived
-    /// brightness. Drives gpui-component's `ThemeMode` pick (so unset
-    /// `ThemeColor` fields fall back to its matching dark/light baseline,
-    /// not always dark) in [`gpui_component_theme_config`].
+    /// brightness. `horizon_theme_css::Theme::variables` reads it to pick
+    /// the card shadow (`--shadow-card`), which is deeper on a dark ground.
     pub fn is_dark(&self) -> bool {
         !super::palette::is_light(self.background)
     }

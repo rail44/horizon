@@ -5,9 +5,8 @@
 
 use super::scheme::TEXT_CONTRAST_FLOOR;
 
-/// `#rgb` / `#rrggbb` → packed 0xRRGGBB. `pub`: the theme settings
-/// view (`theme_settings::seed`) reuses this exact parser rather than
-/// forking a second copy for its own seed-editing controls.
+/// `#rgb` / `#rrggbb` → packed 0xRRGGBB. `pub`: the theme crate's own
+/// config readers share this parser.
 pub fn parse_hex(value: &str) -> Option<u32> {
     let hex = value.trim().strip_prefix('#')?;
     match hex.len() {
@@ -78,16 +77,16 @@ pub fn primary_foreground_for(primary: u32) -> u32 {
     }
 }
 
-// Text-on-`primary` picks (`gpui_component_theme_config`'s
-// `primary_foreground`): plain near-black/near-white, not a Horizon role,
-// since the pick is purely about contrast against the (possibly
-// brand-colored) accent, unrelated to the app's own background polarity.
+// Text-on-`primary` picks (`horizon_theme_css::Theme::variables`'s
+// `--on-accent`): plain near-black/near-white, not a Horizon role, since the
+// pick is purely about contrast against the (possibly brand-colored) accent,
+// unrelated to the app's own background polarity.
 pub const PRIMARY_FOREGROUND_DARK_TEXT: u32 = 0x0a0a0a;
 pub const PRIMARY_FOREGROUND_LIGHT_TEXT: u32 = 0xfafafa;
 
-/// `pub`: the theme settings view's `toml_edit` save path
-/// (`theme_settings::save`) reuses this exact formatter for the seed's
-/// hex-string config values, rather than forking a second copy.
+/// `pub`: the theme's CSS variables (`horizon_theme_css::Theme::variables`),
+/// the shell's `toml_edit` save path (`src/theme_save.rs`) and the theme
+/// settings view reuse this formatter for hex strings.
 pub fn hex(value: u32) -> String {
     format!("#{value:06x}")
 }

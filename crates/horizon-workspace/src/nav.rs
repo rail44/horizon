@@ -4,8 +4,8 @@
 //! style), not by walking the layout tree's structure (i3's tree-structural
 //! resolution is the source of its well-known "focus direction depends on
 //! split history" wart). Both halves here are pure functions of the tree,
-//! testable without a window; `workspace::mode::move_cursor` is the only
-//! caller.
+//! testable without a window; `workspace::mode::move_cursor` and
+//! `workspace::reorder::swap_cursor` are the callers.
 
 use super::mode::{Cursor, Direction};
 use super::types::{LayoutNode, SplitAxis};

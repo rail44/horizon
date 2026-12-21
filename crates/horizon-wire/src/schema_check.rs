@@ -5,17 +5,17 @@
 //!
 //! The division of labor:
 //!
-//! - one `tests/wire_schema.rs` per wire-owning crate
-//!   (`crates/horizon-terminal-core`, `crates/horizon-board`) regenerates
-//!   that wire's schema from its live types and fails on any drift from the
-//!   committed artifact (`schema/terminal-wire.json`,
-//!   `schema/log-wire.json`), so every wire
-//!   change is visible, reviewable text in its PR diff. The generators share
-//!   [`sort_object_keys`] from this module so the artifacts stay
-//!   mechanically comparable.
+//! - `crates/horizon-terminal-core/tests/wire_schema.rs` regenerates the
+//!   terminal wire's schema from its live types and fails on any drift from
+//!   the committed artifact
+//!   (`crates/horizon-terminal-core/schema/terminal-wire.json`), the only
+//!   wire-schema artifact there is, so every wire change is visible,
+//!   reviewable text in its PR diff. The generator uses
+//!   [`sort_object_keys`] from this module so the artifact stays
+//!   byte-stable.
 //! - `scripts/check-wire-schema.sh` (a step of the quality gate) feeds this
 //!   module (through this crate's `check_wire_schema` example) the
-//!   merge-base's copy of each artifact next to the current one;
+//!   merge-base's copy of the artifact next to the current one;
 //!   [`classify_schema_change`] then classifies every difference as
 //!   *additive* (pass) or *reshape* (fail).
 //!
@@ -49,15 +49,11 @@
 use serde_json::{Map, Value};
 
 /// The artifact key carrying the protocol version of the hub the artifact
-/// documents — `horizon_terminal_core::wire::
-/// TERMINAL_PROTOCOL_VERSION` in `terminal-wire.json`,
-/// `horizon_board::wire::LOG_PROTOCOL_VERSION` in `log-wire.json`. A change to this
-/// value between the two compared schemas is the explicit version-bump
-/// marker that legitimizes an otherwise-forbidden reshape.
-///
-/// The key name is deliberately unchanged from the single-artifact era: the
-/// split kept every inner key identical so the two documents stay
-/// comparable, section for section, with the union that preceded them.
+/// documents — `horizon_terminal_core::wire::TERMINAL_PROTOCOL_VERSION` in
+/// `crates/horizon-terminal-core/schema/terminal-wire.json`, the only
+/// wire-schema artifact. A change to this value between the two compared
+/// schemas is the explicit version-bump marker that legitimizes an
+/// otherwise-forbidden reshape.
 pub const PROTOCOL_VERSION_KEY: &str = "x-session-protocol-version";
 
 /// Byte-stable artifact output independent of `serde_json`'s map ordering

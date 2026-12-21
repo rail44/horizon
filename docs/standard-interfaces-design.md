@@ -9,13 +9,14 @@ component read from it ([what the manifest says again](#what-the-manifest-says-a
 ## Why
 
 What the shell gives an extension is `horizon:ui`
-(`crates/horizon-ui/wit/plugin.wit`), WASI 0.2 (`wasmtime_wasi::p2`),
-and the manifest (`horizon:manifest`) that says what the component's
-type does not. Where `horizon:ui` carries something the shell holds no
-logic of its own for, or the manifest says again what the component's
-type already says, the extension is written against Horizon's shape
-where a standard one would do, and the shell keeps code to carry or to
-check the copy.
+(`crates/horizon-ui/wit/plugin.wit`), WASI 0.3 (`wasmtime_wasi::p3`),
+and WASI 0.2 (`wasmtime_wasi::p2`) for an extension built for
+`wasm32-wasip2` (see `src/plugin_host/link.rs`), and the manifest
+(`horizon:manifest`) that says what the component's type does not. Where
+`horizon:ui` carries something the shell holds no logic of its own for,
+or the manifest says again what the component's type already says, the
+extension is written against Horizon's shape where a standard one would
+do, and the shell keeps code to carry or to check the copy.
 
 Every extension is this repository's today, and where extensions that
 are not its own are to live is open

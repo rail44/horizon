@@ -289,14 +289,14 @@ impl TerminaldHandle {
 
 /// Per-probe budget for a drained daemon's process to actually exit,
 /// observed as its socket refusing connections — shared by
-/// [`wait_for_drain`] and the runtime clients' recovery drain
+/// [`wait_for_drain`] and the terminal client's recovery drain
 /// (`common::Timeouts::drain_exit`).
 pub(crate) const DRAIN_EXIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 const DRAIN_POLL: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// Waits for a drained daemon's socket to stop accepting connections — the
-/// observable completion signal for both daemons' drains (a drain exit
-/// leaves the socket *file* behind, so file existence proves nothing).
+/// observable completion signal for a drain (a drain exit leaves the socket
+/// *file* behind, so file existence proves nothing).
 pub fn wait_for_drain(socket_path: &Path) -> Result<(), String> {
     if wait_until_refusing(socket_path, DRAIN_EXIT_TIMEOUT) {
         Ok(())

@@ -295,6 +295,65 @@ fn text_contrast_wrong_type_falls_back_to_none_without_failing_the_whole_file() 
     );
 }
 
+// --- config.example.toml: the example matches what the loader reads -----
+
+/// Whether `contents` mentions `name` as a whole token, not inside a
+/// longer identifier (a kebab-case command name or a snake_case key).
+fn names(contents: &str, name: &str) -> bool {
+    contents.match_indices(name).any(|(at, _)| {
+        let before = contents[..at].chars().next_back();
+        let after = contents[at + name.len()..].chars().next();
+        let boundary = |c: Option<char>| {
+            c.is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+        };
+        boundary(before) && boundary(after)
+    })
+}
+
+/// `config.example.toml` is what the diagnostics point at for the
+/// recognized names: it must parse as the config, and name every section,
+/// top-level key, extension grant key and core command id the code accepts.
+#[test]
+fn config_example_parses_and_names_every_recognized_key_and_core_command() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../config.example.toml");
+    let contents = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
+
+    parse(&contents).expect("config.example.toml must parse as the config");
+    let warnings = warnings::collect_warnings(&contents);
+    assert!(
+        warnings.is_empty(),
+        "config.example.toml must not set an unrecognized key: {warnings:?}"
+    );
+
+    for command in horizon_workspace::commands::core_commands() {
+        assert!(
+            names(&contents, command.name),
+            "config.example.toml does not name core command `{}`",
+            command.name
+        );
+    }
+    for key in warnings::TOP_LEVEL_KEYS {
+        assert!(
+            names(&contents, key),
+            "config.example.toml does not name top-level key `{key}`"
+        );
+    }
+    for section in warnings::SECTIONS {
+        assert!(
+            names(&contents, section.name),
+            "config.example.toml does not name section `{}`",
+            section.name
+        );
+    }
+    for key in warnings::EXTENSION_GRANT_KEYS {
+        assert!(
+            names(&contents, key),
+            "config.example.toml does not name extension grant key `{key}`"
+        );
+    }
+}
+
 /// `[extension.<name>]` is an extension's own settings: a table kept as
 /// it is written, its keys in the file's order.
 #[test]

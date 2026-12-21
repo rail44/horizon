@@ -1,20 +1,22 @@
-//! Spawn-or-connect: how a client reaches a runtime daemon that may not be
-//! running yet. The client half of [`crate::socket`]'s path conventions --
-//! that module says *where* a daemon listens, this one gets a connected
+//! Spawn-or-connect: how a client reaches `horizon-terminald` when it may not
+//! be running yet. The client half of [`crate::socket`]'s path conventions --
+//! that module says *where* the daemon listens, this one gets a connected
 //! socket at that path, starting the daemon once if nothing is there yet
 //! (`docs/terminald-split-design.md` decision 1).
 //!
 //! Domain-free like the rest of this crate: it hands back a raw, connected
 //! `UnixStream` and knows nothing about what will be spoken over it. The
 //! remoc connection, and the `hello` range negotiation that rides it as the
-//! first rtc call, belong to the shell-side runtime clients in
-//! `src/runtime/`.
+//! first rtc call, belong to the terminal client in
+//! `crates/horizon-shell-runtime`, which the shell wires up in
+//! `src/terminald.rs`.
 //!
-//! Both daemons are the *only* place their view kind's sessions run --
-//! there is no in-process fallback or daemon feature flag -- and Horizon has
-//! no process-wide Tokio runtime, so `src/runtime/` gives each client a
-//! dedicated current-thread runtime on a background OS thread and a slow or
-//! failing daemon never blocks window startup.
+//! `horizon-terminald` is the only daemon, and the *only* place terminal
+//! sessions run -- there is no in-process fallback or daemon feature flag --
+//! and Horizon has no process-wide Tokio runtime, so
+//! `crates/horizon-shell-runtime` gives the terminal client a dedicated
+//! current-thread runtime on a background OS thread and a slow or failing
+//! daemon never blocks window startup.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -57,8 +59,8 @@ const TERMINALD_BINARY_NAME: &str = "horizon-terminald";
 /// otherwise starts it once and keeps retrying with capped backoff until its
 /// socket is ready. The caller's runtime client owns the handshake and all
 /// routing after this returns. The
-/// terminal daemon is deliberately long-lived (it survives every `Reload
-/// Agent Runtime`), so in practice this connects to an already-running
+/// terminal daemon is deliberately long-lived (it survives every restart of
+/// the agent's process), so in practice this connects to an already-running
 /// process far more often than it spawns one -- but the on-demand spawn is
 /// what makes a first launch, or a recovery after `Reload Terminal Runtime`,
 /// need no separate supervisor.

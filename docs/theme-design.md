@@ -147,8 +147,8 @@ Derived (theory — done with confidence, validated by measurement):
 The terminal palette is emitted **verbatim** from the user's hue values —
 ANSI slot semantics belong to the programs running in the terminal, and
 auto-adjusting them is invasive. When the *UI* borrows the same hues (e.g.
-success-colored text in the agent pane, colorful accents in
-gpui-component views), the borrowed color is **contrast-snapped**: hue
+success-colored text in the agent pane, the chip tones in
+`horizon-theme-css`), the borrowed color is **contrast-snapped**: hue
 preserved, lightness adjusted to meet the text floor for the surface it
 sits on. One hue set, two projections.
 
@@ -166,17 +166,16 @@ sits on. One hue set, two projections.
   12-color palette); reconcile at its integration.
 - **Syntax-highlighting token tree** (tinted8's `syntax.*` analog) — not
   addressed here.
-- gpui-component's `ThemeRegistry`/`watch_dir` theme-JSON machinery
-  remains unused; Horizon keeps projecting its own scheme into a synthetic
-  `ThemeConfig`.
+- Theme-registry/theme-JSON machinery remains unused; Horizon keeps
+  emitting its own scheme as CSS variables (`horizon-theme-css`'s
+  `Theme::variables`).
 
-**Split-divider line kept as-is (owner, 2026-07-16).** The resting 1px
-divider inside the split gutter is painted by gpui-component's private
-`ResizeHandle` from the shared `border` token; no builder API or
-dedicated token exists (verified at the pinned rev and upstream main),
-so removing it would need an overlay hack, a local fork, or an owned
-resizable component. The owner chose to keep the line. Full trace:
-`SPLIT_BOUNDARY_INSET_PX`'s doc comment in `src/workspace.rs`.
+**Split-divider line kept as-is (owner, 2026-07-16).** In the gpui era,
+the resting 1px divider inside the split gutter was painted by
+gpui-component's private `ResizeHandle` from the shared `border` token;
+no builder API or dedicated token existed (verified at the pinned rev and
+upstream main), so removing it would have needed an overlay hack, a local
+fork, or an owned resizable component. The owner chose to keep the line.
 
 **Config surface narrowed to the seed -- DECIDED (owner, 2026-07-16),
 retiring the role-key override layer.** The "Layering and compatibility"
@@ -347,49 +346,50 @@ default rather than discussed, and are explicitly open:
   only, blending `seed_background` toward `accent` again — but at a
   *different*, larger ratio than `LIST_ACTIVE_BLEND_RATIO`, reasoning
   (wrongly) from the pre-clamp role value alone. Second revision, a
-  parallel audit of the vendored gpui-component (rev
+  parallel audit of the then-vendored gpui-component (rev
   `0775df394083c1ed74f36f846b78868d1267398f`,
   `crates/ui/src/theme/schema.rs`'s `clamp_alpha`) found the real bug:
   `Theme::apply_config` unconditionally clamps `list.active.background`'s
   alpha to 0.2, even for a fully opaque hex, so whatever hex Horizon
-  projects there was *always* composited on screen at only 20% of its own
+  projected there was *always* composited on screen at only 20% of its own
   distance from the row's base background — a pre-existing rendering gap
   affecting every scheme, including the built-in zero-config one, not
   something either B1 or the first revision introduced. `surface_selected`
-  now keeps its ORIGINAL meaning (the pre-B1, pre-clamp-bug-discovery
-  role): the *intended, on-screen* selected-row color, a `background`-
-  toward-`accent` blend at `LIST_ACTIVE_BLEND_RATIO` on BOTH the
-  zero-config and seeded paths (one constant, only the background anchor
-  differs) — restoring `LIST_ACTIVE_BLEND_RATIO` as the single source of
-  truth for "how strong should this tint be," per the coordinator's
-  review. The fix instead lives in the *projection*:
-  `gpui_component_theme_config` no longer projects `scheme.surface_selected`
-  to `list.active.background` verbatim; `invert_list_active_clamp`
-  (`src/theme.rs`) pre-compensates by exaggerating the deviation from
+  kept its ORIGINAL meaning (the pre-B1, pre-clamp-bug-discovery role):
+  the *intended, on-screen* selected-row color, a `background`-toward-
+  `accent` blend at `LIST_ACTIVE_BLEND_RATIO` on BOTH the zero-config and
+  seeded paths (one constant, only the background anchor differs) —
+  restoring `LIST_ACTIVE_BLEND_RATIO` as the single source of truth for
+  "how strong should this tint be," per the coordinator's review. In the
+  gpui era the fix lived in the *projection*:
+  `gpui_component_theme_config` projected `scheme.surface_selected` to
+  `list.active.background` through `invert_list_active_clamp`
+  (`src/theme.rs`), pre-compensating by exaggerating the deviation from
   `background` by gpui-component's own clamp factor inverted (`1 / 0.2`,
   clamped per channel to `0..=255`), so that after gpui-component's own
-  clamp composites it back down, the on-screen result equals
-  `surface_selected` again whenever that's reachable (roughly `background`
-  scaled by up to 5x toward `0`/`255` per channel — a `surface_selected`
-  far outside that, e.g. the owner's old explicit `#a6a6a6` override
-  against their `#f6f6f6` background, lands at the nearest reachable
-  composite instead, ≈`#c5c5c5` on their scheme, not the literal
-  configured hex). Every *other* neutral-ladder role
-  (`surface_panel`/`surface_raised`/`surface_chrome`/`border`) is
+  clamp composited it back down, the on-screen result equalled
+  `surface_selected` again whenever that was reachable (roughly
+  `background` scaled by up to 5x toward `0`/`255` per channel — a
+  `surface_selected` far outside that, e.g. the owner's old explicit
+  `#a6a6a6` override against their `#f6f6f6` background, landed at the
+  nearest reachable composite instead, ≈`#c5c5c5` on their scheme, not
+  the literal configured hex). Every *other* neutral-ladder role
+  (`surface_panel`/`surface_raised`/`surface_chrome`/`border`) was
   unaffected and still steps toward `foreground`, not `accent` — this is
   a `surface_selected`-only exception, not a reopening of the general
   "hue is preference, lightness geometry is theory" principle, and it
-  doesn't touch any other gpui-component field's own clamp (`selection`'s
-  0.3 ceiling, wired in the very next item below, is left alone — its
-  configured alpha byte already sits at that ceiling by design, nothing
-  to invert). The composite (not the pre-clamp role value) is what's
+  didn't touch any other gpui-component field's own clamp (`selection`'s
+  0.3 ceiling, wired in the very next item below, was left alone — its
+  configured alpha byte already sat at that ceiling by design, nothing
+  to invert). The composite (not the pre-clamp role value) was what got
   checked against the "clearly visible" OKLab-lightness-separation floor
   and the WCAG 4.5:1 text floor on the owner's real (dark-blue-accent,
   light-background) fixture, plus a dedicated round-trip test — all
-  asserted, not assumed, in `src/theme.rs`'s tests. `accent` itself, and
-  gpui-component's `primary`/`ring`/`primary_foreground`/`caret`/
-  `selection` projections that read it directly
-  (`gpui_component_theme_config`), remain the only other consumers.
+  asserted, not assumed, in the tests of the time. Today the scheme is
+  emitted as CSS variables (`horizon-theme-css`'s `Theme::variables`):
+  `surface_selected` is `--selected` as its opaque hex, with no toolkit
+  alpha clamp to compensate for, and `accent` is `--accent`, `--on-accent`
+  and the chip tones.
 
 ## Evidence (2026-07-15, measured on the owner's real scheme)
 
@@ -414,6 +414,6 @@ Neutral ladder in OKLab lightness: bg 0.97 → panel 0.83 → selected/border
   closest prior art): https://github.com/tinted-theming/home/blob/main/specs/tinted8/styling.md
 - Radix Colors 12-step role table (contrast-targeted scale roles):
   https://www.radix-ui.com/colors/docs/palette-composition/understanding-the-scale
-- gpui-component theme surface: `ThemeColor` (141 fields, all optional
-  with fallback cascade), `Colorize` (incl. `mix_oklab`) — see the crate
-  checkout pinned in `Cargo.toml`.
+- gpui-component (the toolkit Horizon drew with before Blitz) theme
+  surface: `ThemeColor` (141 fields, all optional with fallback cascade),
+  `Colorize` (incl. `mix_oklab`).

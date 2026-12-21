@@ -2,10 +2,11 @@
 //!
 //! See `config.example.toml` at the repo root for every knob with its
 //! default. This module owns locating and parsing the TOML file into a
-//! [`RawConfig`]; the shell
-//! crate's `keymap`/`theme`/`terminal` modules each read the section
-//! relevant to them and apply their own env-var precedence and built-in
-//! defaults on top (env var > this file > built-in default).
+//! [`RawConfig`]; the shell applies it through `apply_config`
+//! (`src/workspace/mod.rs`), which reads `[theme]` with
+//! `horizon_theme_css::Theme::from_config` (whose unset defaults come from
+//! `horizon_theme::spec`) and `[keybindings]` with `Keymap::from_config`
+//! (`src/workspace/keymap.rs`).
 //!
 //! What `rad-agent` reads is in a file of its own
 //! (`agent/config.example.toml`).
@@ -44,10 +45,11 @@ pub struct RawConfig {
     pub terminal: RawTerminalConfig,
     pub ui: RawUiConfig,
     /// Key chord string (e.g. `"ctrl+shift+t"`) to `CommandId` string (e.g.
-    /// `"new-terminal"`) — parsed and validated by `app::keymap`. Also
-    /// accepts the reserved pseudo-command `"open-palette"` (not a real
-    /// `CommandId`), which overrides the chord that opens the command
-    /// palette itself.
+    /// `"new-tab"`) — parsed by `Keymap::from_config`
+    /// (`src/workspace/keymap.rs`), which looks the command name up when the
+    /// chord is pressed. Also accepts the reserved pseudo-command
+    /// `"open-palette"` (not a real `CommandId`), which overrides the chord
+    /// that opens the command palette itself.
     pub keybindings: HashMap<String, String>,
     /// `[theme]`: the app's one color scheme. See [`RawThemeConfig`].
     pub theme: RawThemeConfig,
@@ -84,8 +86,9 @@ impl RawConfig {
 pub const OWN_AGENT: &str = "rad-agent";
 
 /// `[terminal]`: cell rendering metrics for the spawned shell. See
-/// `terminal::font_size` (the shell crate) for the built-in default
-/// `font_size` falls back to when unset here. `line_height`/`term`/
+/// `horizon_theme::spec::DEFAULT_FONT_SIZE` (which
+/// `horizon_theme_css::Theme::from_config` applies) for the built-in
+/// default `font_size` falls back to when unset here. `line_height`/`term`/
 /// `shell`/`shell_args`/`scrollback_lines` were retired in the 2026-07-18
 /// config-narrowing wave (see the module doc) — each is now a fixed
 /// built-in default or formula in the shell crate.
@@ -95,15 +98,16 @@ pub struct RawTerminalConfig {
     pub font_size: Option<f32>,
 }
 
-/// `[theme]`: the app's one color scheme — named role overrides for the
-/// chrome palette (flattened into this struct's `colors` map, e.g.
-/// `"accent"`, `"terminal_cursor"`) plus the nested `[theme.ansi]` table for
-/// the 16 base ANSI slots. Both are parsed and validated by `ui::theme`
-/// (`colors` against its accessor names, `ansi` field-by-field). Keeping
-/// `ansi` a named field alongside the flattened map — rather than putting
-/// everything in one flat namespace — leaves room for a future named-scheme
-/// layer (e.g. `[theme.schemes.dracula]`) to nest in the same way without
-/// reshaping either table's keys.
+/// `[theme]`: the app's one color scheme — the seed's keys (flattened into
+/// this struct's `colors` map: `"surface_base"` and `"accent"`) plus the
+/// nested `[theme.ansi]` table for the six normal-hue ANSI slots. Both are
+/// read by `horizon_theme_css::written` (`colors`: only the seed's two keys
+/// are recognized, others are warned about) and `horizon_theme::scheme`
+/// (`ansi`, field by field). Keeping `ansi` a named field alongside the
+/// flattened map — rather than putting everything in one flat namespace —
+/// leaves room for a future named-scheme layer (e.g.
+/// `[theme.schemes.dracula]`) to nest in the same way without reshaping
+/// either table's keys.
 ///
 /// The theme is read as this struct and converted to the theme crate's
 /// `Written` seed (`horizon-theme-css`'s `written`), which the scheme
@@ -113,9 +117,9 @@ pub struct RawTerminalConfig {
 pub struct RawThemeConfig {
     pub ansi: RawThemeAnsiConfig,
     /// The WCAG contrast-ratio target for `text_primary` against
-    /// `surface_base`, feeding `ui::theme`'s seed derivation
+    /// `surface_base`, feeding `horizon_theme::scheme`'s seed derivation
     /// (`docs/theme-design.md`). Clamped to `[4.5, 21.0]` and defaulted
-    /// (both by `ui::theme`, not here) when absent or unparsable.
+    /// (both by `horizon_theme::scheme`, not here) when absent or unparsable.
     /// Deserialized leniently via [`deserialize_lenient_f64`] rather than
     /// as a plain `Option<f64>`: a plain typed field would fail *the whole
     /// config file's* parse on a type mismatch (e.g. a quoted string),
@@ -124,9 +128,9 @@ pub struct RawThemeConfig {
     /// default -- see that function's doc for the mechanism.
     #[serde(deserialize_with = "deserialize_lenient_f64")]
     pub text_contrast: Option<f64>,
-    /// Palette name (matching a `ui::theme` accessor, e.g. `"accent"`) to a
-    /// `#rrggbb`/`#rgb` hex string. Flattened so this and `ansi` above share
-    /// the same `[theme]` table in TOML.
+    /// Seed key (e.g. `"surface_base"` or `"accent"`) to a `#rrggbb`/`#rgb`
+    /// hex string. Flattened so this and `ansi` above share the same
+    /// `[theme]` table in TOML.
     #[serde(flatten)]
     pub colors: HashMap<String, String>,
 }
@@ -136,11 +140,11 @@ pub struct RawThemeConfig {
 /// error) any other type -- unlike `#[serde(default)]` on a plain
 /// `Option<f64>` field, which errors the *entire file's* parse on a type
 /// mismatch. Mirrors the "warn and skip, never fail startup" policy
-/// `ui::theme` already applies per-entry to hex-string `[theme]` values
+/// `horizon_theme` already applies per-entry to hex-string `[theme]` values
 /// (an unparsable one falls back to that role's built-in default, not a
 /// startup failure) -- this is the same policy applied at the TOML-type
 /// level instead of the hex-string level, since `text_contrast` is a bare
-/// number rather than a string `ui::theme` parses itself.
+/// number rather than a string `horizon_theme` parses itself.
 fn deserialize_lenient_f64<'de, D>(deserializer: D) -> Result<Option<f64>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -157,8 +161,8 @@ where
 /// `#rrggbb`/`#rgb` hex string -- the seed's own hue set
 /// (`docs/theme-design.md`'s 2026-07-16 "config surface narrowed to the
 /// seed" decision; the ten bright/black/white slots are derived-only and no
-/// longer configurable). See `ui::theme::ansi` for the built-in defaults
-/// each falls back to when unset here.
+/// longer configurable). See `horizon_theme::scheme`'s `ANSI16_DEFAULT` for
+/// the built-in defaults each falls back to when unset here.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct RawThemeAnsiConfig {
@@ -171,11 +175,13 @@ pub struct RawThemeAnsiConfig {
 }
 
 /// `[ui]`: the app-wide font family, shared by the terminal, agent
-/// transcript, and workspace agent controls. See `terminal::resolved_font`
-/// (the shell crate) for the built-in default this falls back to when
-/// unset here. `window_width`/`window_height` were retired in the
-/// 2026-07-18 config-narrowing wave (see the module doc) — the window now
-/// always opens at a fixed built-in size (`main.rs`, the shell crate).
+/// transcript, and workspace agent controls. See
+/// `horizon_theme::spec::DEFAULT_FONT_FAMILY` (which
+/// `horizon_theme_css::Theme::from_config` applies) for the built-in
+/// default this falls back to when unset here. `window_width`/`window_height`
+/// were retired in the 2026-07-18 config-narrowing wave (see the module
+/// doc) — the window now always opens at a fixed built-in size (`main.rs`,
+/// the shell crate).
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct RawUiConfig {
@@ -195,8 +201,8 @@ pub struct RawUiConfig {
 /// tests assert about built-in defaults and must not be affected by the
 /// developer's personal config at `~/.config/horizon/config.toml`. Tests
 /// that genuinely need to parse a file use `load_from_path` directly (see
-/// `crates/horizon-config/src/tests.rs`) or read `config.example.toml` by path (the
-/// example-file drift guards).
+/// `crates/horizon-config/src/tests.rs`) or read `config.example.toml` by
+/// path (the example-file drift guard in `crates/horizon-config/src/tests.rs`).
 pub fn load() -> &'static RawConfig {
     static CONFIG: OnceLock<RawConfig> = OnceLock::new();
     #[cfg(test)]
@@ -220,9 +226,10 @@ fn resolve_config_path() -> Option<PathBuf> {
 
 /// The config file path [`load`]/[`reload`] themselves resolve to
 /// (`HORIZON_CONFIG` > `XDG_CONFIG_HOME` > `HOME`), exposed for a caller
-/// that needs to *write* to the same file those read from -- the theme
-/// settings view's explicit Save action is the one caller today. `None` means the same thing it means for
-/// [`load`]: no `HOME`/`XDG_CONFIG_HOME` to fall back to.
+/// that needs to write to or name the same file those read from — the
+/// theme settings view's Save action, extension settings, and the
+/// config-relative paths lent to extensions. `None` means the same thing
+/// it means for [`load`]: no `HOME`/`XDG_CONFIG_HOME` to fall back to.
 ///
 /// `#[cfg(test)]` resolves to `None` unconditionally, mirroring [`load`]/
 /// [`reload`]'s own gate for the same reason: a test process must never
@@ -350,7 +357,7 @@ fn load_from_path(path: Option<&Path>) -> RawConfig {
 
 /// Re-reads and parses the config file fresh from disk, bypassing [`load`]'s
 /// startup-only cache -- `Reload Config`'s entry point (the
-/// `CommandId::ReloadConfig` arm in the shell crate's `workspace.rs`).
+/// `CommandId::ReloadConfig` arm in `src/workspace/commands.rs`).
 /// Unlike [`load_from_path`] (used
 /// only at startup, where nothing has been "applied" yet, so falling back to
 /// defaults on any error is always safe), a reload distinguishes a missing
@@ -382,11 +389,11 @@ pub fn reload_from_path(path: Option<&Path>) -> Result<RawConfig, String> {
 /// process must never observe the developer's real
 /// `~/.config/horizon/config.toml`. The `CommandId::ReloadConfig` arm
 /// (this function's one caller) is therefore not unit-tested directly --
-/// like `reload_agent_runtime`, which spawns a real process, there is
-/// nothing left to exercise here once `reload_from_path` (this module's
-/// tests) and the theme/keymap apply functions it feeds (`theme::reload_from`'s
-/// and the shell crate's `keymap::resolve_keybindings`'s own tests) are
-/// each covered on their own.
+/// there is nothing left to exercise here once `reload_from_path` (this
+/// module's tests) and the apply path it feeds (`apply_config` in
+/// `src/workspace/mod.rs`, with `horizon_theme_css::Theme::from_config` and
+/// `Keymap::from_config` in `src/workspace/keymap.rs`) are covered on their
+/// own.
 pub fn reload() -> Result<RawConfig, String> {
     #[cfg(test)]
     {
