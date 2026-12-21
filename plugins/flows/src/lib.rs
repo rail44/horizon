@@ -305,7 +305,9 @@ mod flows {
         let asks = |place: &Place| match place.stopped() {
             Some(Why::Failed { .. }) => Some((0, Attention::Failed)),
             Some(Why::Asks) => Some((1, Attention::Input)),
-            Some(Why::Unexpected | Why::Unsure { .. } | Why::Max) => Some((2, Attention::Blocked)),
+            Some(Why::Unexpected | Why::Unsure { .. } | Why::Max | Why::Erred { .. }) => {
+                Some((2, Attention::Blocked))
+            }
             None if running.approving(place.step()) => Some((1, Attention::Input)),
             None => None,
         };

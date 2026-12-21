@@ -52,16 +52,20 @@ pub enum Record {
     /// not in the session.)
     Prompted { step: String },
     /// The turn of `step` ended, the session's last message being `said`;
-    /// or, where the flow had stopped there, a turn after the stop did,
-    /// which is told again as the step's, and `answer` is what the session
-    /// was answered with. `users` is how many user messages the session
-    /// has had by that end, from the flow's last prompt on.
+    /// or, where the flow had stopped there, the turn its session was
+    /// answered in did, which is told again as the step's, and `answer` is
+    /// what the session was answered with. `users` is how many user
+    /// messages the session has had by that end, from the flow's last
+    /// prompt on. Where the turn ended in an error, `error` is what the
+    /// agent told of it (empty where it told nothing).
     Ended {
         step: String,
         said: String,
         users: usize,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         answer: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
     },
     /// The turn of `step` ended as `outcome`, and the flow went on from
     /// it to `to`: one step, or several side by side, or none, which ends
@@ -79,6 +83,10 @@ pub enum Record {
     /// of it, waits to be answered from here: it has had `users` user
     /// messages from the flow's last prompt on ([`Do::Count`]).
     Counted { step: String, users: usize },
+    /// The session of `step`, where the flow stopped, has been answered,
+    /// by whoever answered it ([`Do::Hear`]): the turn the answer is in is
+    /// under way, and is told as the step's once it has ended.
+    Answered { step: String },
     /// The flow's own session `name` has ended.
     Closed { name: String },
     /// The session that started the flow was told the notice `notice`
@@ -102,7 +110,7 @@ pub struct Notice {
 
 /// Why a flow stopped at a step. All but a failure leave the step's
 /// session to be answered: what it does from the next user message it is
-/// sent is told as the step's ([`Do::Await`]).
+/// sent is told as the step's ([`Do::Hear`], [`Do::Await`]).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "why", rename_all = "snake_case")]
 pub enum Why {
@@ -114,6 +122,10 @@ pub enum Why {
     Unsure { outcome: String, confidence: f64 },
     /// The step had been run as many times as it may be.
     Max,
+    /// The step's turn ended in an error, which the agent told as `error`
+    /// (empty where it told nothing of it). The session is there to be
+    /// answered, as the turn's end is not told.
+    Erred { error: String },
     /// The session, or telling how its turn ended, failed.
     Failed { error: String },
 }
@@ -128,6 +140,9 @@ enum State {
     /// The step's turn has ended, and how is to be told.
     Deciding,
     Stopped(Why),
+    /// The session of the step it stopped at has been answered, and the
+    /// turn the answer is in is under way.
+    Answered,
     /// Come to the step, a `join`, which waits for the steps under way
     /// side by side to come to it too.
     Joining,
@@ -146,6 +161,8 @@ pub struct Place {
     before: Vec<(String, String)>,
     /// What the step's turn that ended last ended with.
     said: Option<String>,
+    /// The error that turn ended in, where it did.
+    erred: Option<String>,
 }
 
 impl Place {
@@ -155,6 +172,7 @@ impl Place {
             state,
             before,
             said: None,
+            erred: None,
         }
     }
 
@@ -182,6 +200,12 @@ impl Place {
     /// it.
     pub fn joining(&self) -> bool {
         self.state == State::Joining
+    }
+
+    /// Whether the flow stopped here, and the turn its session was
+    /// answered in is under way.
+    pub fn answered(&self) -> bool {
+        self.state == State::Answered
     }
 }
 
@@ -220,10 +244,18 @@ pub enum Do {
     /// it on are to be counted ([`Record::Counted`]).
     Count { session: String, marker: String },
     /// The flow stopped at a step whose session can be answered: the next
-    /// user message of `session` is to be awaited, and the end of the turn
-    /// it is in: what it says and what the session says last are that
-    /// turn's [`Record::Ended`]. It is the message `nth`, counted from the
-    /// one with `marker` in it, the last prompt the flow sent, which is 0.
+    /// user message of `session` is to be awaited, which is the record
+    /// [`Record::Answered`]. It is the message `nth`, counted from the one
+    /// with `marker` in it, the last prompt the flow sent, which is 0.
+    Hear {
+        session: String,
+        marker: String,
+        nth: usize,
+    },
+    /// The session of a step the flow stopped at has been answered, with
+    /// its user message `nth` (as [`Do::Hear`] counts it): the end of the
+    /// turn it is in is to be awaited. What it says and what the session
+    /// says last are that turn's [`Record::Ended`].
     Await {
         session: String,
         marker: String,
@@ -373,14 +405,11 @@ impl Flow {
                 said,
                 users,
                 answer,
+                error,
             } => {
                 // The turn under way; or, where the flow stopped, the
-                // turn its session was answered with.
-                let awaited = |state: &State| match state {
-                    State::Working => true,
-                    State::Stopped(why) => !matches!(why, Why::Failed { .. }),
-                    _ => false,
-                };
+                // turn its session was answered in.
+                let awaited = |state: &State| matches!(state, State::Working | State::Answered);
                 let Some(at) = self.place(step, awaited) else {
                     return;
                 };
@@ -389,6 +418,7 @@ impl Flow {
                     *known = Some(*users);
                 }
                 let before = self.places[at].said.replace(said.clone());
+                self.places[at].erred = error.clone();
                 self.places[at].state = State::Deciding;
                 if let Some(answer) = answer {
                     self.answers.push(Answer {
@@ -397,10 +427,6 @@ impl Flow {
                         answer: answer.clone(),
                     });
                 }
-                // (A stop that has been answered is no news any more.)
-                (self.owed).retain(|notice| {
-                    (notice.stopped.as_ref()).is_none_or(|(stopped, _)| stopped != step)
-                });
             }
             Record::Moved { step, to, .. } => {
                 let Some(at) = self.place(step, |state| *state == State::Deciding) else {
@@ -444,6 +470,17 @@ impl Flow {
                 if let Some((_, known)) = self.asked.get_mut(session) {
                     *known = Some(*users);
                 }
+            }
+            Record::Answered { step } => {
+                let answerable = |state: &State| matches!(state, State::Stopped(why) if !matches!(why, Why::Failed { .. }));
+                let Some(at) = self.place(step, answerable) else {
+                    return;
+                };
+                self.places[at].state = State::Answered;
+                // (A stop that has been answered is no news any more.)
+                (self.owed).retain(|notice| {
+                    (notice.stopped.as_ref()).is_none_or(|(stopped, _)| stopped != step)
+                });
             }
             Record::Closed { name } => _ = self.closed.insert(name.clone()),
             Record::Told { notice } => self.owed.retain(|owed| owed.nth != *notice),
@@ -601,6 +638,13 @@ impl Flow {
                     marker,
                 }
             }
+            // (A turn that ended in an error has no end to tell.)
+            State::Deciding if let Some(error) = &place.erred => Do::Note(Record::Stopped {
+                step: step.clone(),
+                why: Why::Erred {
+                    error: error.clone(),
+                },
+            }),
             State::Deciding => Do::Decide(self.question(place)),
             State::Stopped(Why::Failed { .. }) | State::Joining => return None,
             State::Stopped(_) => {
@@ -610,11 +654,19 @@ impl Flow {
                         session: session(),
                         marker,
                     },
-                    (marker, Some(nth)) => Do::Await {
+                    (marker, Some(nth)) => Do::Hear {
                         session: session(),
                         marker,
                         nth,
                     },
+                }
+            }
+            State::Answered => {
+                let (marker, nth) = self.asked.get(&session()).cloned()?;
+                Do::Await {
+                    session: session(),
+                    marker,
+                    nth: nth?,
                 }
             }
         })
@@ -793,6 +845,7 @@ mod tests {
             upstream: Some("s0".to_string()),
         }];
         let ended = |said: &str| ended(&start, said);
+        let answered = || answered(&start);
         let stopped = || Record::Stopped {
             step: start.clone(),
             why: Why::Asks,
@@ -823,13 +876,15 @@ mod tests {
         let mut told = records.clone();
         told.push(Record::Told { notice: 1 });
         assert_eq!(read(&told).owed(), None);
-        records.push(ended("and now?"));
+        records.push(answered());
         assert_eq!(read(&records).owed(), None);
+        records.push(ended("and now?"));
         records.push(stopped());
         assert_eq!(read(&records).owed().map(|notice| notice.nth), Some(2));
 
         // The end is told with what was said last.
         told.extend([
+            answered(),
             ended("done on main"),
             Record::Moved {
                 step: start.clone(),
@@ -909,6 +964,14 @@ mod tests {
             said: said.to_string(),
             users,
             answer: None,
+            error: None,
+        }
+    }
+
+    /// The session of `step`, where the flow stopped, was answered.
+    fn answered(step: &str) -> Record {
+        Record::Answered {
+            step: step.to_string(),
         }
     }
 
@@ -1007,11 +1070,13 @@ mod tests {
         enter(&mut flow, "implement");
         flow.take_in(&ended("implement", "which branch?"));
         flow.take_in(&stopped("implement", Why::Asks));
+        flow.take_in(&answered("implement"));
         flow.take_in(&Record::Ended {
             step: "implement".to_string(),
             said: "committed on branch x".to_string(),
             users: 2,
             answer: Some("on x\n".to_string()),
+            error: None,
         });
         let moved = flow.decided("implement", DONE, 0.95, 0.8);
         flow.take_in(&moved);
@@ -1108,6 +1173,13 @@ mod tests {
         });
         // What it does next, once it has been answered, is the step's
         // turn.
+        let heard = Do::Hear {
+            session: session.clone(),
+            marker: marker.clone(),
+            nth: 4,
+        };
+        assert_eq!(next(&flow), Some(heard));
+        flow.take_in(&answered("fix"));
         let awaited = Do::Await {
             session,
             marker,
@@ -1130,6 +1202,34 @@ mod tests {
     }
 
     #[test]
+    fn a_turn_that_ended_in_an_error_stops_the_flow_with_it_untold() {
+        let mut flow = started("");
+        enter(&mut flow, "implement");
+        flow.take_in(&Record::Ended {
+            step: "implement".to_string(),
+            said: String::new(),
+            users: 1,
+            answer: None,
+            error: Some("usage cap reached".to_string()),
+        });
+        // No end of it is to be told: it stops with the error.
+        let erred = stopped(
+            "implement",
+            Why::Erred {
+                error: "usage cap reached".to_string(),
+            },
+        );
+        assert_eq!(next(&flow), Some(Do::Note(erred.clone())));
+        flow.take_in(&erred);
+        // Its session is there to be answered, and the turn after is told
+        // as the step's.
+        std::assert_matches!(next(&flow), Some(Do::Hear { nth: 1, .. }));
+        flow.take_in(&answered("implement"));
+        flow.take_in(&ended_by("implement", "committed", 2));
+        std::assert_matches!(next(&flow), Some(Do::Decide(_)));
+    }
+
+    #[test]
     fn a_session_that_asks_stops_the_flow() {
         let flow = deciding();
         let record = flow.decided("implement", ASKS, 0.99, 0.8);
@@ -1141,11 +1241,23 @@ mod tests {
         let mut flow = deciding();
         let asked = flow.decided("implement", ASKS, 0.99, 0.8);
         flow.take_in(&asked);
+        let heard = |nth| Do::Hear {
+            session: "implementer".to_string(),
+            marker: "(flow f1 implement #1)".to_string(),
+            nth,
+        };
         let awaited = |nth| Do::Await {
             session: "implementer".to_string(),
             marker: "(flow f1 implement #1)".to_string(),
             nth,
         };
+        assert_eq!(next(&flow), Some(heard(1)));
+        // Answered, it is no longer stopped, and is answered no more.
+        flow.take_in(&answered("implement"));
+        assert_eq!(flow.places()[0].stopped(), None);
+        assert!(flow.places()[0].answered());
+        assert_eq!(next(&flow), Some(awaited(1)));
+        flow.take_in(&answered("implement"));
         assert_eq!(next(&flow), Some(awaited(1)));
         // (It was answered in two messages.)
         flow.take_in(&ended_by(
@@ -1161,6 +1273,8 @@ mod tests {
         // Told to have asked again, it stops again, and is awaited again.
         let asked = flow.decided("implement", ASKS, 0.99, 0.8);
         flow.take_in(&asked);
+        assert_eq!(next(&flow), Some(heard(3)));
+        flow.take_in(&answered("implement"));
         assert_eq!(next(&flow), Some(awaited(3)));
         flow.take_in(&ended("implement", "committed"));
         let moved = flow.decided("implement", DONE, 0.95, 0.8);
@@ -1267,12 +1381,13 @@ mod tests {
         run(&mut flow, "", DONE);
         run_at(&mut flow, "front", "which colour?", ASKS);
         assert_eq!(flow.places()[0].stopped(), Some(&Why::Asks));
-        std::assert_matches!(next_at(&flow, "front"), Some(Do::Await { session, .. }) if session == "front");
+        std::assert_matches!(next_at(&flow, "front"), Some(Do::Hear { session, .. }) if session == "front");
         // `back` goes on to the `join` step, which waits.
         run_at(&mut flow, "back", "the back is changed", "done");
         assert_eq!(at(&flow), ["front", "merge"]);
         assert_eq!(next_at(&flow, "merge"), None);
         // Answered, `front` comes to it too.
+        flow.take_in(&answered("front"));
         flow.take_in(&ended("front", "blue, then"));
         let moved = flow.decided("front", DONE, 0.95, 0.8);
         flow.take_in(&moved);

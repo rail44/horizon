@@ -1,7 +1,7 @@
 //! What is shown of a flow: the lines its pane shows, the steps it is at
 //! as rows of that pane, and what the session list is told of it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use horizon_flow::{By, Flow, Place, Record, Routed, Why};
 use horizon_ui::Keyed;
@@ -19,6 +19,10 @@ pub fn why(why: &Why) -> String {
             confidence,
         } => format!("the turn seemed to end as `{outcome}`, but only {confidence:.2} sure"),
         Why::Max => "the step had been run as many times as it may be".to_string(),
+        Why::Erred { error } if error.trim().is_empty() => {
+            "its session's turn ended in an error its agent told nothing of".to_string()
+        }
+        Why::Erred { error } => format!("its session's turn ended in an error: {}", error.trim()),
         Why::Failed { error } => error.clone(),
     }
 }
@@ -40,6 +44,9 @@ pub fn doing(running: &Running, place: &Place) -> Option<String> {
     match place.stopped() {
         Some(stopped) => Some(why(stopped)),
         None if place.joining() => Some("waits for the steps beside it".to_string()),
+        None if place.answered() && !running.approving(place.step()) => {
+            Some("its session was answered, and is at work".to_string())
+        }
         None if let Some(session) = running.waiting(place.step()) => Some(format!(
             "waits for the session `{session}`, which another flow asks"
         )),
@@ -148,9 +155,8 @@ pub fn text(id: &str) -> String {
     }
     lines.push(String::new());
     let mut steps = 0;
-    // The line of each step's last run, and the steps stopped at.
+    // The line of each step's last run.
     let mut run_at: HashMap<&str, usize> = HashMap::new();
-    let mut stopped_at: HashSet<&str> = HashSet::new();
     let records = running.records.borrow();
     for record in records.iter() {
         match record {
@@ -172,12 +178,8 @@ pub fn text(id: &str) -> String {
             }
             Record::Stopped { step, why: stopped } => {
                 lines.push(format!("Stopped at {step}: {}.", why(stopped)));
-                stopped_at.insert(step);
             }
-            // (A turn that ended after a stop: the session was answered.)
-            Record::Ended { step, .. } if stopped_at.remove(step.as_str()) => {
-                lines.push(format!("Answered at {step}."));
-            }
+            Record::Answered { step } => lines.push(format!("Answered at {step}.")),
             Record::Session {
                 name,
                 route: Some(route),

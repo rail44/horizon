@@ -284,6 +284,7 @@ async fn done(running: Rc<Running>, step: String, next: Do) -> Record {
             said: turn.said,
             users: turn.users,
             answer: None,
+            error: turn.error,
         }),
         Do::Count { session, marker } => {
             (counted(&running, &step, &session, &marker).await).map(|users| Record::Counted {
@@ -291,6 +292,12 @@ async fn done(running: Rc<Running>, step: String, next: Do) -> Record {
                 users,
             })
         }
+        Do::Hear {
+            session,
+            marker,
+            nth,
+        } => (heard(&running, &step, &session, &marker, nth).await)
+            .map(|()| Record::Answered { step: step.clone() }),
         Do::Await {
             session,
             marker,
@@ -300,6 +307,7 @@ async fn done(running: Rc<Running>, step: String, next: Do) -> Record {
             said: turn.said,
             users: turn.users,
             answer: Some(turn.asked),
+            error: turn.error,
         }),
         Do::Decide(question) => (decide(&question).await).map(|(outcome, sure, threshold)| {
             (running.flow.borrow()).decided(&step, &outcome, sure, threshold)
@@ -584,6 +592,16 @@ impl<'a> Heard<'a> {
     /// can end a turn.
     async fn on(&mut self) -> Result<(), String> {
         loop {
+            self.one().await?;
+            if (self.seen.last()).is_some_and(|message| turn::rests(message).is_some()) {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Reads the next message the session sends.
+    async fn one(&mut self) -> Result<(), String> {
+        loop {
             let Some(message) = self.coming.next().await else {
                 return Err(format!(
                     "the session `{}` was let go of before its turn ended",
@@ -600,12 +618,18 @@ impl<'a> Heard<'a> {
                 ));
             }
             self.approvals.take_in(&message);
-            let state = turn::rests(&message).is_some();
             self.seen.push(message);
-            if state {
-                return Ok(());
-            }
+            return Ok(());
         }
+    }
+
+    /// Reads on until the session has its user message `nth`, counted
+    /// from the one with `marker` in it.
+    async fn user(&mut self, marker: &str, nth: usize) -> Result<(), String> {
+        while self.users(marker)? <= nth {
+            self.one().await?;
+        }
+        Ok(())
     }
 
     /// Reads on until no turn of the session is under way.
@@ -688,6 +712,22 @@ async fn counted(running: &Running, step: &str, name: &str, marker: &str) -> Res
     Heard::new(running, step, name, &session).users(marker)
 }
 
+/// Once the flow's session `name` has its user message `nth`, counted from
+/// the one with `marker` in it: the flow stopped at `step`, and whoever
+/// answers the session sends the message.
+async fn heard(
+    running: &Running,
+    step: &str,
+    name: &str,
+    marker: &str,
+    nth: usize,
+) -> Result<(), String> {
+    let session = held(running, step, name, None).await?;
+    Heard::new(running, step, name, &session)
+        .user(marker, nth)
+        .await
+}
+
 /// What the flow's session `name` does from its user message `nth` on,
 /// counted from the one with `marker` in it, once that turn has ended: the
 /// flow stopped at `step`, and whoever answers the session sends the
@@ -716,6 +756,11 @@ pub async fn answer(id: &str, step: &str, text: &str) -> Result<(), String> {
             .find(|place| place.step() == step)
             .ok_or_else(|| format!("the flow is not at the step `{step}`"))?;
         match place.stopped() {
+            None if place.answered() => {
+                return Err(format!(
+                    "the session of the step `{step}` has been answered, and its turn is under way"
+                ));
+            }
             None => return Err(format!("the flow has not stopped at the step `{step}`")),
             Some(Why::Failed { error }) => {
                 return Err(format!(

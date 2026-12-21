@@ -56,6 +56,9 @@ pub struct Ended {
     /// How many user messages there are up to its end, from the one the
     /// marker is in on.
     pub users: usize,
+    /// It ended in an error, which the agent told as this (empty where it
+    /// told nothing of it).
+    pub error: Option<String>,
 }
 
 /// How many user messages the session whose `messages` these are has had,
@@ -80,13 +83,13 @@ pub fn nth(messages: &[Value], marker: &str, nth: usize) -> Option<Ended> {
     let users = &users[first..];
     let begins = users.get(nth)?.at;
     let idle = (updates[begins..].iter()).position(|update| is_idle(update));
-    let ended = match idle {
-        Some(idle) => begins + idle,
+    let (ended, error) = match idle {
+        Some(idle) => (begins + idle, failure(updates[begins + idle])),
         // (Its last word of its state is that it is at work.)
         None if updates.iter().any(|update| is_state(update)) && !last_idle(&updates) => {
             return None;
         }
-        None => users.get(nth + 1)?.at,
+        None => (users.get(nth + 1)?.at, None),
     };
     let asked: Vec<&str> = (users[nth..].iter())
         .take_while(|message| message.at < ended)
@@ -98,7 +101,20 @@ pub fn nth(messages: &[Value], marker: &str, nth: usize) -> Option<Ended> {
         asked: asked.join("\n\n"),
         said: (said.pop()).map(|message| message.text).unwrap_or_default(),
         users: nth + asked.len(),
+        error,
     })
+}
+
+/// What the agent told of the error `update`, an idle one, says its turn
+/// ended in; none where it ended otherwise.
+fn failure(update: &Value) -> Option<String> {
+    match serde_json::from_value::<v2::StateUpdate>(update.clone()).ok()? {
+        v2::StateUpdate::Idle(v2::IdleStateUpdate {
+            stop_reason: Some(v2::StopReason::Error(stop)),
+            ..
+        }) => Some(stop.error.map(|error| error.message).unwrap_or_default()),
+        _ => None,
+    }
 }
 
 /// Whether the last `updates` say of the session's state is that it is
@@ -260,6 +276,7 @@ mod tests {
             asked: asked.to_string(),
             said: said.to_string(),
             users,
+            error: None,
         })
     }
 
@@ -312,6 +329,43 @@ mod tests {
         assert_eq!(
             nth(&messages, "(mark)", 1),
             turn("main\n\nand test it", "done and tested", 3)
+        );
+    }
+
+    #[test]
+    fn a_turn_that_ended_in_an_error_says_what_the_agent_told_of_it() {
+        let failed = |error: Value| {
+            update(json!({
+                "sessionUpdate": "state_update", "state": "idle",
+                "stopReason": "error", "error": error,
+            }))
+        };
+        let messages = [
+            says("user", "u1", "do it (mark)"),
+            running(),
+            failed(json!({ "code": -32000, "message": "usage cap reached" })),
+            says("user", "u2", "go on"),
+            running(),
+            failed(Value::Null),
+            says("user", "u3", "once more"),
+            running(),
+            says("agent", "a3", "done"),
+            idle(),
+        ];
+        let errors: Vec<_> = (0..3)
+            .map(|at| {
+                nth(&messages, "(mark)", at)
+                    .expect("the turn has ended")
+                    .error
+            })
+            .collect();
+        assert_eq!(
+            errors,
+            [
+                Some("usage cap reached".to_string()),
+                Some(String::new()),
+                None
+            ]
         );
     }
 

@@ -20,6 +20,8 @@
 //!   `Reject`, and says `chose <optionId>` (or `chose nothing`) once
 //!   answered;
 //! - `refuse`, or a prompt with a line that is: it refuses the prompt;
+//! - a prompt with a line `fail <text>`: its turn ends in an error, which
+//!   it tells as the text;
 //! - `withdraw`: it asks so, then withdraws the request at once
 //!   (`$/cancel_request`), and says `withdrawn, answered cancelled` once
 //!   it is answered so;
@@ -147,7 +149,12 @@ fn running(session: &v2::SessionId) {
 }
 
 fn idle(session: &v2::SessionId) {
-    let idle = v2::IdleStateUpdate::new().stop_reason(v2::StopReason::EndTurn);
+    ended(session, v2::StopReason::EndTurn);
+}
+
+/// The turn under way at `session` ends, for `reason`.
+fn ended(session: &v2::SessionId, reason: v2::StopReason) {
+    let idle = v2::IdleStateUpdate::new().stop_reason(reason);
     update(
         session,
         v2::SessionUpdate::StateUpdate(v2::StateUpdate::Idle(idle)),
@@ -532,7 +539,14 @@ fn main() {
                     next_request += 1;
                     continue;
                 }
-                if let Some(ms) =
+                let fails = (text.lines()).find_map(|line| line.strip_prefix("fail "));
+                if let Some(error) = fails {
+                    user(&session, &text);
+                    running(&session);
+                    let error = v2::Error::new(-32000, error);
+                    let stop = v2::ErrorStopReason::new().error(error);
+                    ended(&session, v2::StopReason::Error(stop));
+                } else if let Some(ms) =
                     (text.strip_prefix("think ")).and_then(|ms| ms.parse::<u64>().ok())
                 {
                     user(&session, &text);

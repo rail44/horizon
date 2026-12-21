@@ -964,8 +964,8 @@ fn a_stopped_flow_goes_on_once_its_session_is_answered() {
     assert_eq!(
         kinds,
         [
-            "started", "prompted", "session", "ended", "stopped", "ended", "moved", "prompted",
-            "session", "ended", "moved", "closed", "closed"
+            "started", "prompted", "session", "ended", "stopped", "answered", "ended", "moved",
+            "prompted", "session", "ended", "moved", "closed", "closed"
         ]
     );
     // What it was answered is kept, and the reviewer, another session, is
@@ -980,6 +980,54 @@ fn a_stopped_flow_goes_on_once_its_session_is_answered() {
         reviewed.contains("What it was answered:\n\non the main branch"),
         "{reviewed}"
     );
+}
+
+/// A turn that ends in an error stops the flow with what the agent told
+/// of it, no end of it being told; once its session has been answered,
+/// the step is under way again and is answered no more, and the turn the
+/// answer is in is told as the step's.
+#[test]
+fn a_turn_that_ended_in_an_error_stops_its_flow_with_the_error() {
+    let fails = REVIEWED.replace(
+        "prompt = \"Write the change.\"",
+        "prompt = \"Write the change.\\nfail usage cap reached\"",
+    );
+    let opened = open(Kept::InProject, &fails, passing);
+    let session = opened.started("add a flag");
+    let (hosted, detail) = opened.until_doing(session, "stopped");
+    assert_eq!(hosted.attention, Some(Attention::Blocked));
+    assert_eq!(
+        detail.as_deref(),
+        Some("write: its session's turn ended in an error: usage cap reached")
+    );
+    assert!(opened.asked.lock().unwrap().is_empty());
+    let flow = session.as_uuid().to_string();
+    assert_eq!(opened.status(&flow)["steps"][0]["state"], "stopped");
+
+    // (Answered as its person answers it: the scripted agent takes a
+    // `hold` only once it lets go, which a `flow_answer` would wait for.)
+    let held = opened.scratch.join("let go");
+    let hold = format!("hold {}", held.display());
+    let writer = opened.session_of(session, "writer");
+    let answer = opened.run("agent", "send", &[&writer, &hold]);
+    std::assert_matches!(answer, EnvelopeBody::Answered { .. }, "{answer:?}");
+    opened.until_said(session, "its session was answered, and is at work");
+    assert_eq!(opened.status(&flow)["steps"][0]["state"], "under way");
+    let again = opened.run("flows", "answer-flow", &[&flow, "write", "go on"]);
+    std::assert_matches!(
+        again,
+        EnvelopeBody::Error(ref error) if error.message.contains("has been answered"),
+        "{again:?}"
+    );
+    std::fs::write(&held, "").unwrap();
+    opened.until_doing(session, "finished");
+    let asked = opened.asked.lock().unwrap();
+    assert_eq!(asked[0].2["state"]["said"], "let go");
+    let ended: Vec<Value> = (opened.log(session).into_iter())
+        .filter(|record| record["record"] == "ended")
+        .collect();
+    assert_eq!(ended[0]["error"], "usage cap reached");
+    assert_eq!(ended[1].get("error"), None);
 }
 
 /// A step whose session waits for an approval is shown as waiting on its
