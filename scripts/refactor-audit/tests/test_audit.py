@@ -201,6 +201,39 @@ class AnalyzerTests(unittest.TestCase):
         self.assertEqual(len(both["functions"]), 18)
         self.assertEqual({f["partition"] for f in both["functions"]}, {"production", "tests"})
 
+    def test_function_rca_omits_is_reported_and_the_scan_completes(self):
+        (self.root / "src/unparsed.rs").write_text(
+            "fn measured() -> usize { 1 }\n"
+            "fn logical_offsets(drawn: &str, logical: &str) -> impl Fn(usize) -> usize + use<> {\n"
+            "    let at = vec![0usize];\n"
+            "    let mut next = 0;\n"
+            "    for character in drawn.chars() {\n"
+            "        let found =\n"
+            "            (next..(next + 3).min(logical.len())).find(|index| character == logical[*index]);\n"
+            "        if let Some(found) = found {\n"
+            "            next = found + 1;\n"
+            "        }\n"
+            "    }\n"
+            "    at.push(next);\n"
+            "    move |byte| at.get(byte).copied().unwrap_or(next)\n"
+            "}\n"
+        )
+        output, data = self.analyze()
+        self.assertEqual(
+            [
+                (f["file"], f["name"], f["start"], f["end"])
+                for f in data["unparsed_functions"]
+            ],
+            [("src/unparsed.rs", "logical_offsets", 2, 14)],
+        )
+        self.assertEqual(
+            {f["name"] for f in data["functions"] if f["file"] == "src/unparsed.rs"},
+            {"measured"},
+        )
+        summary = (output / "summary.md").read_text()
+        self.assertIn("src/unparsed.rs", summary)
+        self.assertIn("logical_offsets", summary)
+
     def test_parse_failure_has_report_and_non_success_status(self):
         (self.root / "src/broken.rs").write_text("fn broken( {")
         output, status = scan(self.root, config(), [], tools=self.tools)

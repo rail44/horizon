@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "roots": ["src", "crates", "preview-plugin/src"],
-  "exclude": ["**/target/**", "**/vendor/**", "**/generated/**"],
+  "roots": ["src", "crates", "agent", "plugins", "duckdb-ext", "benches", "tests", "scripts"],
+  "exclude": ["**/target/**", "**/vendor/**", "**/generated/**", "scripts/refactor-audit/fixtures/**"],
   "test_paths": ["**/tests/**", "**/tests.rs", "**/*_tests.rs", "**/test_*.rs", "**/e2e.rs"],
   "test_attributes": ["test", "tokio::test", "gpui::test", "rstest", "test_case"],
   "clones": {"min_tokens": 70, "min_lines": 5, "mode": "weak"},

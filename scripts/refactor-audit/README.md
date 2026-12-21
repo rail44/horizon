@@ -42,11 +42,14 @@ ignored `target/refactor-audit/<commit>-<time>-<id>/`:
   hashes, and commands.
 - `raw/` and `input/`: original tool output/stderr and the analyzed snapshot.
 
-Regions are shell domain directories, individual workspace crates, and the
-preview plugin. RCA's function boundaries must agree with the independent
-Tree-sitter parse. Unsupported syntax, incomplete RCA coverage, changed
-inputs, and tool failures produce `status: failed` and a nonzero exit code;
-partial output remains available. A completed scan is not a clean bill of health.
+Regions are shell domain directories, individual workspace crates, the agent
+workspace, and the extensions directory. RCA's function boundaries must agree
+with the independent Tree-sitter parse. A function RCA omits is listed under
+`unparsed_functions` in `report.json` and in the summary, without metrics,
+while the rest of the scan completes. Unsupported syntax, boundary
+disagreements, changed inputs, and tool failures produce `status: failed` and a
+nonzero exit code; partial output remains available. A completed scan is not a
+clean bill of health.
 
 ## How the signals are produced
 

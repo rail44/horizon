@@ -114,6 +114,7 @@ def scan(
         "excluded": [],
         "expected_functions": [],
         "functions": [],
+        "unparsed_functions": [],
         "closures": 0,
         "clones": [],
         "clone_groups": [],
@@ -153,7 +154,7 @@ def scan(
         files = {s["file"] for s in report["sources"]}
         rca = tools.resolve("rca")
         raw = runner.run("rca", [rca, "-p", input_dir, "-m", "-O", "json", "-j", "1"], root)
-        report["functions"], report["closures"] = metrics(
+        report["functions"], report["closures"], report["unparsed_functions"] = metrics(
             raw, input_dir, report["expected_functions"], files
         )
         jscpd = tools.resolve("jscpd")

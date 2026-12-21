@@ -60,9 +60,15 @@ def metrics(raw, input_dir, expected, files):
         raise AuditError(
             f"RCA file coverage mismatch: missing={sorted(set(files) - file_names)}, extra={sorted(file_names - set(files))}"
         )
-    if found != set(indexed):
-        raise AuditError(f"RCA omitted functions: {sorted(set(indexed) - found)[:10]}")
-    return sorted(rows, key=lambda row: (row["file"], row["start"], row["end"])), closures
+    unparsed = [
+        indexed[key]
+        for key in sorted(set(indexed) - found)
+    ]
+    return (
+        sorted(rows, key=lambda row: (row["file"], row["start"], row["end"])),
+        closures,
+        unparsed,
+    )
 
 
 def clone_pairs(raw, mode, input_dir, files):
@@ -157,6 +163,22 @@ def summary(report, output, root, top):
 
         file = row["file"]
         return f"[{label or file + ':' + str(row['start'])}]({quote(str(root / file), safe='/')}:{row['start']})"
+
+    unparsed = report.get("unparsed_functions", [])
+    if unparsed:
+        lines += [
+            "## Functions RCA could not parse",
+            "",
+            "RCA did not report these Tree-sitter functions, so they have no metrics; the rest of the scan completed.",
+            "",
+        ]
+        for fn in unparsed[:top]:
+            lines.append(
+                f"- {location(fn)} `{fn['owner']}::{fn['name']}` lines {fn['start']}-{fn['end']}"
+            )
+        if len(unparsed) > top:
+            lines.append(f"- and {len(unparsed) - top} more in report.json")
+        lines.append("")
 
     exclusions = [row for row in report["excluded"] if "start" in row]
     if exclusions:

@@ -3,12 +3,18 @@
   "roots": [
     "src",
     "crates",
-    "preview-plugin/src"
+    "agent",
+    "plugins",
+    "duckdb-ext",
+    "benches",
+    "tests",
+    "scripts"
   ],
   "exclude": [
     "**/target/**",
     "**/vendor/**",
     "**/generated/**",
+    "scripts/refactor-audit/fixtures/**",
     "src/board_pane.rs",
     "src/board_pane/**",
     "crates/horizon-board/**",
