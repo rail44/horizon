@@ -11,13 +11,18 @@
 //! is scrolled to. A range that changed, a scroll asked for, and the
 //! blanks' heights are the page's at its next layout, before the paint.
 //!
+//! A box following the list's end builds, as the list grows, the items at
+//! the end that fill it, not all those added: a list that arrives in parts
+//! before a layout would otherwise be built whole.
+//!
 //! An item built for the first time is rarely as tall as was guessed. So
 //! that what is in view does not jump when that happens above it, one item
 //! in view is kept where it was on the screen: the box is scrolled by
 //! however far that item moved. An item's top is the blank above's height
 //! and those of the items built before it, from the top of the blank
 //! above: what the box has above that (its padding) is not counted, which
-//! moves which items are built by as much, well within [`OVERDRAW`].
+//! moves which items are built by as much, well within
+//! [`OVERDRAW`](crate::windowed_range::OVERDRAW).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -30,15 +35,8 @@ use reactive_graph::traits::{Get, GetUntracked, Set, Update};
 
 use crate::guest::{El, el};
 use crate::list::Keyed;
+use crate::windowed_range::Range;
 use crate::{Accessor, Callback};
-
-/// How far past the box's edges items are kept built, so a scroll does not
-/// wait on them.
-const OVERDRAW: f64 = 600.;
-/// The height guessed for an item before any has been built.
-const FIRST_GUESS: f64 = 120.;
-/// How many items the list is first built with.
-const FIRST_RANGE: usize = 8;
 
 /// What a layout gave the work, as it last ran on it.
 #[derive(PartialEq)]
@@ -57,14 +55,10 @@ struct Laid {
 }
 
 struct State<K> {
-    order: Vec<K>,
-    range: (usize, usize),
+    range: Range<K>,
     /// Each built item's size as laid out.
     nodes: HashMap<K, Accessor<Option<(f64, f64)>>>,
-    heights: HashMap<K, f64>,
-    guess: (f64, (usize, usize)),
     blanks: (f64, f64),
-    following: bool,
     seen: (f64, f64),
     anchor: Option<(K, f64)>,
     laid: Option<Laid>,
@@ -74,50 +68,19 @@ struct State<K> {
 }
 
 impl<K: Eq + Hash + Clone> State<K> {
-    /// The height guessed for an item not built: the average of those that
-    /// were, as of the range built when they were last summed.
-    fn guess(&mut self) -> f64 {
-        if self.guess.1 != self.range && !self.heights.is_empty() {
-            let average = self.heights.values().sum::<f64>() / self.heights.len() as f64;
-            self.guess = (average, self.range);
-        }
-        self.guess.0
-    }
-
-    fn height(&self, position: usize, guess: f64) -> f64 {
-        (self.heights.get(&self.order[position]).copied()).unwrap_or(guess)
-    }
-
-    /// Takes the list's keys, and gives the range of them to build: the
-    /// first few or, following the tail, the last few, and the end of them
-    /// as the list grows.
+    /// Takes the list's keys, and gives the range of them to build.
     fn listed(&mut self, keys: Vec<K>) -> (usize, usize) {
-        let count = keys.len();
-        let grown = count > self.order.len();
-        let first = self.order.is_empty();
-        self.order = keys;
-        let (mut start, mut end) = self.range;
-        if first {
-            (start, end) = match self.following {
-                true => (count.saturating_sub(FIRST_RANGE), count),
-                false => (0, count.min(FIRST_RANGE)),
-            };
-        }
-        if self.following && grown {
-            end = count;
-        }
-        (start, end) = (start.min(count), end.min(count));
-        self.range = (start, end);
-        let kept: Vec<K> = self.order[start..end].to_vec();
+        let view_height = self.laid.as_ref().map(|laid| laid.view_height);
+        let range = self.range.listed(keys, view_height);
+        let kept = self.range.built();
         self.nodes.retain(|key, _| kept.contains(key));
-        (start, end)
+        range
     }
 
     /// Each built item's height as laid out: none for one not measured
     /// since it was built.
     fn measured(&self) -> Vec<Option<f64>> {
-        let (start, end) = self.range;
-        (self.order[start..end].iter())
+        (self.range.built().iter())
             .map(|key| {
                 self.nodes
                     .get(key)?
@@ -125,74 +88,6 @@ impl<K: Eq + Hash + Clone> State<K> {
                     .map(|(_, height)| height)
             })
             .collect()
-    }
-
-    /// Keeps the heights `measured` gave the items built, and forgets those
-    /// of items no longer in the list once there are far more of them than
-    /// items.
-    fn record(&mut self, measured: &[Option<f64>]) {
-        let (start, end) = self.range;
-        for (key, height) in self.order[start..end].iter().zip(measured) {
-            if let Some(height) = height {
-                self.heights.insert(key.clone(), *height);
-            }
-        }
-        if self.heights.len() > 2 * self.order.len() + 64 {
-            let order = &self.order;
-            self.heights.retain(|key, _| order.contains(key));
-        }
-    }
-
-    /// Each built item's key, top and height, the first at `from`.
-    fn placed(&mut self, from: f64) -> Vec<(K, f64, f64)> {
-        let guess = self.guess();
-        let (start, end) = self.range;
-        let mut top = from;
-        (start..end)
-            .map(|position| {
-                let height = self.height(position, guess);
-                let placed = (self.order[position].clone(), top, height);
-                top += height;
-                placed
-            })
-            .collect()
-    }
-
-    /// The blanks' heights for the range built: those of the items they
-    /// stand for.
-    fn blanks(&mut self) -> (f64, f64) {
-        let guess = self.guess();
-        let (start, end) = self.range;
-        let sum = |from: usize, to: usize| -> f64 {
-            (from..to)
-                .map(|position| self.height(position, guess))
-                .sum()
-        };
-        (sum(0, start), sum(end, self.order.len()))
-    }
-
-    /// The range to build with the box scrolled to `at`, `view_height`
-    /// tall.
-    fn wanted(&mut self, at: f64, view_height: f64) -> (usize, usize) {
-        let count = self.order.len();
-        let guess = self.guess();
-        let (upper, lower) = (at - OVERDRAW, at + view_height + OVERDRAW);
-        let (mut top, mut wanted) = (0., (count, count));
-        for position in 0..count {
-            let bottom = top + self.height(position, guess);
-            if wanted.0 == count && bottom > upper {
-                wanted.0 = position;
-            }
-            if top < lower {
-                wanted.1 = position + 1;
-            }
-            top = bottom;
-        }
-        if self.following {
-            wanted.1 = count;
-        }
-        wanted.0 = wanted.0.min(wanted.1);
-        wanted
     }
 }
 
@@ -220,13 +115,9 @@ pub fn windowed<T>(
         }
     };
     let state = Rc::new(RefCell::new(State::<T::Key> {
-        order: Vec::new(),
-        range: (0, 0),
+        range: Range::new(follow_tail),
         nodes: HashMap::new(),
-        heights: HashMap::new(),
-        guess: (FIRST_GUESS, (0, 0)),
         blanks: (0., 0.),
-        following: follow_tail,
         seen: (0., 0.),
         anchor: None,
         laid: None,
@@ -276,7 +167,7 @@ pub fn windowed<T>(
         let (above_height, below_height) = (height(above_size.get()), height(below_size.get()));
         let mut state = state.borrow_mut();
         let state = &mut *state;
-        let (start, end) = state.range;
+        let (start, end) = state.range.range();
         let measured_now = state.measured();
         // (Told of several changes of one layout, it works on them once.)
         let laid = Laid {
@@ -292,7 +183,7 @@ pub fn windowed<T>(
         }
         state.laid = Some(laid);
 
-        state.record(&measured_now);
+        state.range.record(&measured_now);
         // What was built or changed since (by the work below, or as the
         // list changed) is not laid out yet: the tops would be of a guess.
         // The work runs again on the layout of it.
@@ -316,9 +207,9 @@ pub fn windowed<T>(
         let at_end = at >= end_of_scroll;
         if follow_tail {
             if at_end {
-                state.following = true;
+                state.range.following = true;
             } else if at < state.seen.0 {
-                state.following = false;
+                state.range.following = false;
             }
         }
         if moved {
@@ -327,7 +218,7 @@ pub fn windowed<T>(
         }
         state.seen = (at, end_of_scroll);
 
-        let wanted_blanks = state.blanks();
+        let wanted_blanks = state.range.blanks();
         if wanted_blanks != state.blanks {
             // (Run again once they are laid out: their sizes change.)
             state.blanks = wanted_blanks;
@@ -336,9 +227,9 @@ pub fn windowed<T>(
         }
 
         // Each built item's top, from the top of the blank above.
-        let tops = state.placed(above_height.unwrap_or(state.blanks.0));
+        let tops = state.range.placed(above_height.unwrap_or(state.blanks.0));
         let mut going = None;
-        if state.following {
+        if state.range.following {
             if !at_end {
                 scroller.scroll_to(0., end_of_scroll);
                 going = Some(end_of_scroll);
@@ -359,9 +250,9 @@ pub fn windowed<T>(
             .find(|(_, top, height)| top + height > at)
             .map(|(key, top, _)| (key.clone(), top - at));
 
-        let wanted = state.wanted(at, view_height);
+        let wanted = state.range.wanted(at, view_height);
         if wanted != (start, end) {
-            state.range = wanted;
+            state.range.set_range(wanted);
             tell(wanted);
         } else if built.get_untracked() != wanted {
             tell(wanted);
@@ -378,15 +269,15 @@ pub fn windowed<T>(
         let Some(view_height) = state.laid.as_ref().map(|laid| laid.view_height) else {
             return;
         };
-        let wanted_blanks = state.blanks();
+        let wanted_blanks = state.range.blanks();
         if wanted_blanks != state.blanks {
             state.blanks = wanted_blanks;
             set_blanks.set(wanted_blanks);
         }
-        let at = state.seen.0;
-        let wanted = state.wanted(at, view_height);
-        if wanted != state.range {
-            state.range = wanted;
+        let seen = state.seen.0;
+        let wanted = state.range.relisted(seen, view_height);
+        if wanted != state.range.range() {
+            state.range.set_range(wanted);
             tell(wanted);
         }
     });

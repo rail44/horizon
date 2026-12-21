@@ -63,6 +63,8 @@ mod url_parts;
 mod value;
 #[cfg(target_family = "wasm")]
 pub mod windowed;
+#[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
+mod windowed_range;
 
 #[cfg(not(target_family = "wasm"))]
 pub use app::{App, Live};
