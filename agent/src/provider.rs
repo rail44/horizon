@@ -266,7 +266,7 @@ impl Models {
                 &choice.model,
                 configured,
                 (reached.known).listing(reached.key.clone(), window::LISTING_TIMEOUT),
-                reached.known.catalog(),
+                reached.known.catalog_id().to_string(),
             )),
         };
         built.insert(choice.clone(), model.clone());
@@ -305,12 +305,13 @@ impl Models {
         EFFORTS.to_vec()
     }
 
-    /// `config` asking for `effort`. OpenAI's own endpoint is given it as
-    /// oi-kit's effort, which its provider sends the way each model takes
-    /// it (the Responses API's for those that need it), and so is a
-    /// provider of another wire; any other endpoint on OpenAI's
-    /// chat-completions wire, as the request's `reasoning_effort`, which
-    /// that wire carries for any model.
+    /// `config` asking for `effort`. OpenAI's own endpoint, a provider of
+    /// another wire, and an endpoint on OpenAI's chat-completions wire whose
+    /// model the catalog lists effort words for are given it as oi-kit's
+    /// effort, which the provider sends the way the model takes it (the
+    /// catalog's word as `reasoning_effort`, and the thinking toggle where
+    /// the provider has one). A model the catalog lists no word for is sent
+    /// the level's own word as the request's `reasoning_effort`.
     pub(crate) fn with_effort(
         &self,
         choice: &Choice,
@@ -318,34 +319,29 @@ impl Models {
         effort: ThinkingEffort,
     ) -> ModelConfig {
         let known = self.at(&choice.provider).map(|reached| &reached.known);
-        if known.is_some_and(|known| known.is_openai() || !known.speaks_openai()) {
+        let oi_kits = known.is_some_and(|known| known.is_openai() || !known.speaks_openai());
+        let listed = self
+            .catalog(choice)
+            .and_then(|model| model.reasoning_efforts)
+            .is_some_and(|words| !words.is_empty());
+        if oi_kits || listed {
             return config.with_thinking_effort(effort);
         }
-        let word = self.wire_effort(choice, effort);
+        let word = match effort {
+            ThinkingEffort::Off => "none",
+            ThinkingEffort::Low => "low",
+            ThinkingEffort::Medium => "medium",
+            ThinkingEffort::High => "high",
+            ThinkingEffort::Max => "max",
+        };
         config.with_merged_request_params(
             [("reasoning_effort".to_string(), Value::from(word))].into(),
         )
     }
 
-    /// The word `effort` is sent as for `choice`: the first of the words
-    /// that level prefers that the catalog lists for the model, or the
-    /// first word when it lists none.
-    pub(crate) fn wire_effort(&self, choice: &Choice, effort: ThinkingEffort) -> String {
-        let preferred = preferred_words(effort);
-        let listed = self
-            .catalog(choice)
-            .and_then(|model| model.reasoning_efforts);
-        (listed.as_deref())
-            .and_then(|listed| {
-                (preferred.iter()).find(|word| listed.iter().any(|value| value == *word))
-            })
-            .unwrap_or(&preferred[0])
-            .to_string()
-    }
-
     fn catalog(&self, choice: &Choice) -> Option<CanonicalModel> {
-        let names = self.at(&choice.provider)?.known.catalog();
-        (names.iter()).find_map(|name| maybe_get_canonical_model(name, &choice.model))
+        let id = self.at(&choice.provider)?.known.catalog_id();
+        maybe_get_canonical_model(id, &choice.model)
     }
 }
 
@@ -422,18 +418,6 @@ pub(crate) fn effort_of_word(word: &str) -> Option<ThinkingEffort> {
     }
 }
 
-/// The words a level is sent as on OpenAI's wire, most preferred first:
-/// oi-kit's own order.
-fn preferred_words(effort: ThinkingEffort) -> &'static [&'static str] {
-    match effort {
-        ThinkingEffort::Off => &["none", "minimal", "low"],
-        ThinkingEffort::Low => &["low", "minimal", "medium", "high", "xhigh"],
-        ThinkingEffort::Medium => &["medium", "high", "low", "xhigh"],
-        ThinkingEffort::High => &["high", "medium", "xhigh", "low"],
-        ThinkingEffort::Max => &["max", "xhigh", "high", "medium", "low"],
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -456,7 +440,7 @@ mod tests {
         "default_model = { provider = \"local\", model = \"m\", effort = \"xhigh\" }\n";
 
     #[test]
-    fn openai_itself_takes_the_effort_as_oi_kits_and_other_endpoints_as_reasoning_effort() {
+    fn the_effort_goes_as_oi_kits_where_the_model_takes_it_and_as_the_levels_word_otherwise() {
         let mut set_up: Vec<Definition> = (known::built_in().into_iter())
             .filter(|known| ["openai", "anthropic"].contains(&known.name.as_str()))
             .collect();
@@ -473,16 +457,20 @@ mod tests {
                 ("anthropic", "key"),
             ],
         );
-        for native in ["openai/gpt-6.2-sol", "anthropic/claude-opus-4-6"] {
-            let native = Choice::of_value(native).unwrap();
-            let config = models.with_effort(&native, ModelConfig::new("m"), ThinkingEffort::High);
+        for oi_kits in [
+            "openai/gpt-6.2-sol",
+            "anthropic/claude-opus-4-6",
+            "deepinfra/deepseek-ai/DeepSeek-V4.1-Flash",
+        ] {
+            let oi_kits = Choice::of_value(oi_kits).unwrap();
+            let config = models.with_effort(&oi_kits, ModelConfig::new("m"), ThinkingEffort::High);
             let params = config.request_params.unwrap_or_default();
             assert!(params.contains_key("thinking_effort"), "{params:?}");
             assert!(!params.contains_key("reasoning_effort"), "{params:?}");
         }
 
-        let other = Choice::of_value("deepinfra/deepseek-ai/DeepSeek-V4.1-Flash").unwrap();
-        let config = models.with_effort(&other, ModelConfig::new("m"), ThinkingEffort::High);
+        let unknown = Choice::of_value("deepinfra/no-such-model").unwrap();
+        let config = models.with_effort(&unknown, ModelConfig::new("m"), ThinkingEffort::High);
         let params = config.request_params.unwrap_or_default();
         assert_eq!(
             params.get("reasoning_effort"),
@@ -519,9 +507,16 @@ mod tests {
         assert!(models.reaches(&other));
         assert!(!models.reaches(&Choice::of_value("missing/n").unwrap()));
         assert_eq!(models.efforts(&other), EFFORTS);
-        // With no catalog entry, a level goes as its first word.
-        assert_eq!(models.wire_effort(&other, ThinkingEffort::Off), "none");
-        assert_eq!(models.wire_effort(&other, ThinkingEffort::Max), "max");
+        // With no catalog entry, a level goes as its own word.
+        for (effort, word) in [(ThinkingEffort::Off, "none"), (ThinkingEffort::Max, "max")] {
+            let config = models.with_effort(&other, ModelConfig::new("n"), effort);
+            let params = config.request_params.unwrap_or_default();
+            assert_eq!(
+                params.get("reasoning_effort"),
+                Some(&Value::from(word)),
+                "{params:?}"
+            );
+        }
     }
 
     #[test]

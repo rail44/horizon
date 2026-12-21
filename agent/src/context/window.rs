@@ -19,8 +19,8 @@ pub(crate) struct Window {
     configured: Option<usize>,
     /// The provider's endpoint, with its key, to read the listing from.
     listing: Option<ApiClient>,
-    /// The names the catalog is asked under, in order.
-    catalog: Vec<String>,
+    /// The id the catalog is asked under.
+    catalog: String,
     found: OnceCell<Option<usize>>,
 }
 
@@ -29,7 +29,7 @@ impl Window {
         model: &str,
         configured: Option<usize>,
         listing: Option<ApiClient>,
-        catalog: Vec<String>,
+        catalog: String,
     ) -> Self {
         Self {
             model: model.to_string(),
@@ -45,7 +45,7 @@ impl Window {
     pub(crate) fn known(tokens: Option<usize>) -> Self {
         Self {
             found: OnceCell::new_with(Some(tokens)),
-            ..Self::new("", None, None, Vec::new())
+            ..Self::new("", None, None, String::new())
         }
     }
 
@@ -66,8 +66,7 @@ impl Window {
         {
             return Some(tokens);
         }
-        (self.catalog.iter())
-            .find_map(|provider| maybe_get_canonical_model(provider, &self.model))
+        maybe_get_canonical_model(&self.catalog, &self.model)
             .map(|model| model.limit.context)
             .filter(|tokens| *tokens > 0)
     }
@@ -133,9 +132,9 @@ mod tests {
 
     #[tokio::test]
     async fn the_configured_window_is_taken_first_and_nothing_known_is_none() {
-        let configured = Window::new("m", Some(65_536), None, vec!["nowhere".into()]);
+        let configured = Window::new("m", Some(65_536), None, "nowhere".into());
         assert_eq!(configured.tokens().await, Some(65_536));
-        let unknown = Window::new("no-such-model-anywhere", None, None, vec!["nowhere".into()]);
+        let unknown = Window::new("no-such-model-anywhere", None, None, "nowhere".into());
         assert_eq!(unknown.tokens().await, None);
     }
 }

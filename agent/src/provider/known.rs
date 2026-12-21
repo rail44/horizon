@@ -204,33 +204,26 @@ impl Definition {
     /// The models its definition names, or the ones oi-kit's catalog has
     /// for it when it names none, without asking it.
     pub(crate) fn models(&self) -> Vec<String> {
-        match &self.how {
-            How::OpenAi => catalog_model_names("openai"),
-            How::Declared(config) => {
-                let named: Vec<String> = config
-                    .models
-                    .iter()
-                    .map(|model| model.name.clone())
-                    .collect();
-                if named.is_empty() {
-                    catalog_model_names(config.catalog_id())
-                } else {
-                    named
-                }
+        if let How::Declared(config) = &self.how {
+            let named: Vec<String> = config
+                .models
+                .iter()
+                .map(|model| model.name.clone())
+                .collect();
+            if !named.is_empty() {
+                return named;
             }
         }
+        catalog_model_names(self.catalog_id())
     }
 
-    /// The names oi-kit's model catalog is asked under, in order.
-    pub(crate) fn catalog(&self) -> Vec<String> {
-        let mut names = vec![self.name.clone()];
-        if let How::Declared(config) = &self.how {
-            names.extend(config.catalog_provider_id.clone());
-            names.push(config.name.clone());
-            names.push(engine_word(&config.engine).to_string());
+    /// The id oi-kit's model catalog knows it by, as its own provider asks
+    /// the catalog.
+    pub(crate) fn catalog_id(&self) -> &str {
+        match &self.how {
+            How::OpenAi => "openai",
+            How::Declared(config) => config.catalog_id(),
         }
-        names.dedup();
-        names
     }
 
     /// Whether it is OpenAI itself, whose provider takes an effort as
@@ -246,14 +239,6 @@ impl Definition {
             How::OpenAi => true,
             How::Declared(config) => config.engine == ProviderEngine::OpenAI,
         }
-    }
-}
-
-fn engine_word(engine: &ProviderEngine) -> &'static str {
-    match engine {
-        ProviderEngine::OpenAI => "openai",
-        ProviderEngine::Ollama => "ollama",
-        ProviderEngine::Anthropic => "anthropic",
     }
 }
 
