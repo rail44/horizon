@@ -152,7 +152,7 @@ mime_guess = { version = "2", default-features = false }
 nucleo = "0.5"
 # Reads an extension's manifest out of its component: the version
 # wasmtime itself is built on.
-wasmparser = "0.263"
+wasmparser = "0.264"
 futures = "0.3"
 kurbo = "0.13"
 notify = "9"
@@ -175,7 +175,7 @@ uuid = { version = "1.18", features = ["v4"] }
 # The desktop's notification service (`src/desktop_notify.rs`).
 notify-rust = "4"
 # The runtime a preview's plugin runs in (`src/preview.rs`).
-wasmtime = { version = "51", default-features = false, features = [
+wasmtime = { version = "52", default-features = false, features = [
     "async",
     "cache",
     "demangle",
@@ -185,9 +185,9 @@ wasmtime = { version = "51", default-features = false, features = [
     "parallel-compilation",
     "wave",
 ] }
-wasmtime-wasi = "51"
+wasmtime-wasi = "52"
 # `wasi:http` for the extensions, its requests made by `src/fetch.rs`.
-wasmtime-wasi-http = { version = "51", default-features = false, features = ["p3"] }
+wasmtime-wasi-http = { version = "52", default-features = false, features = ["p3"] }
 http = "1"
 http-body = "1"
 http-body-util = "0.1"
