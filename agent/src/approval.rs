@@ -260,6 +260,7 @@ impl<S: HasPlace + Send + Sync + 'static> ToolApproval<S> for Tiers {
         session: &S,
         request: &ToolRequest,
         permission: &Permission,
+        _metadata: Option<&serde_json::Value>,
     ) -> anyhow::Result<()> {
         let allowed = matches!(permission, Permission::AllowOnce | Permission::AlwaysAllow);
         let Ok(call) = &request.tool_call else {
@@ -372,6 +373,7 @@ pub(crate) fn refused_read_only(tool: &str, reach: &Reach) -> Option<String> {
 pub(crate) fn verdict(tool: &str, reach: &Reach) -> ApprovalDecision {
     let ask = |prompt: String| ApprovalDecision::Ask {
         prompt: Some(prompt),
+        metadata: None,
     };
     if let Some(handed) = &reach.handed
         && !handed.read_only
@@ -465,7 +467,7 @@ mod tests {
 
     fn asks(decision: ApprovalDecision) -> Option<String> {
         match decision {
-            ApprovalDecision::Ask { prompt } => prompt,
+            ApprovalDecision::Ask { prompt, .. } => prompt,
             ApprovalDecision::Allow => None,
             ApprovalDecision::Deny { reason } => panic!("denied: {reason}"),
         }

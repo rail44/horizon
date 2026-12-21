@@ -1,6 +1,6 @@
 # エージェントランタイムを oi-kit の上に組む
 
-Status: 「最初の形」と、移植の「ファイルのツール・bash・封じ込めの承認」「バックグラウンドのジョブ」「文脈の管理」「クライアントが渡すツール」「worktree と主チェックアウト」「実行時の切り替え」(モデルと effort)「judge と承認の方針」「task の子」「web の検索と取得」「skill」「リポジトリの指示文」「タイトル」を実装した(`agent/`)。ほかは移植の途中(「移植」の表)。読んだのは goose のリポジトリ(`github.com/aaif-goose/goose`)の commit 8c075f5(2026-12-01)にある `crates/oi-kit-agent`(crates.io では 0.1.0-alpha.16)と、その周りの `oi-kit-provider-types`・`oi-kit-providers`・`goose`。
+Status: 「最初の形」と、移植の「ファイルのツール・bash・封じ込めの承認」「バックグラウンドのジョブ」「文脈の管理」「クライアントが渡すツール」「worktree と主チェックアウト」「実行時の切り替え」(モデルと effort)「judge と承認の方針」「task の子」「web の検索と取得」「skill」「リポジトリの指示文」「タイトル」を実装した(`agent/`)。ほかは移植の途中(「移植」の表)。oi-kit は goose のリポジトリ(`github.com/aaif-goose/goose`)の main の commit d7dcf763(2026-12-18)にある `crates/oi-kit-agent`(0.1.0-alpha.17)と、その周りの `oi-kit-provider-types`・`oi-kit-providers`・`oi-kit-context-management` を使う。
 
 ## 目的
 
@@ -105,7 +105,7 @@ ACP の側は、セッションの時機ごとに部品を呼ぶ(`Part`): 見せ
 
 ### ワークスペースと ACP の版
 
-`oi-kit-agent` 0.1.0-alpha.16 は `goose-acp-types` を通して crates.io の `agent-client-protocol-schema` を `=1.9.1` に固定している。この固定があるかぎり、同じビルドに crates.io の後の schema も、それを固定する ACP の SDK も入らない。そこでランタイムは `goose-acp-types` だけを、`[patch.crates-io]` で `rail44/goose` の `acp-schema-1.25` ブランチのコミットに差し替える(`agent/Cargo.toml`)。oi-kit のクレートは crates.io のリリースのままである。このブランチは alpha.16 のリリースに、ACP のクレートを schema 1.25.0・SDK 5.9.0 に上げる変更だけを足したもので、そこから使うのは `goose-acp-types` だけである。ランタイムは `goose-acp-types` の型のうち、スキルの一覧(`SourceEntry`・`SourceType`)しか使わない。
+oi-kit のクレートは crates.io の 0.1.0-alpha.16 ではなく、goose の main の commit から取る(`agent/Cargo.toml`)。alpha.16 の `oi-kit-agent` は `goose-acp-types` を通して `agent-client-protocol-schema` を `=1.9.1` に固定し、`agent-client-protocol` 5.9.0 が固定する 1.25.0 と両立しなかった。main(0.1.0-alpha.17)の `oi-kit-agent` は `goose-acp-types` に依存せず、スキルの型(`Skill`・`SkillKind`)も自前で持つので、fork の `[patch.crates-io]` は要らない。`rmcp` は goose の lock が解く `=3.11.0` に固定する。それより新しい版は `process-wrap` 11 を引き、`oi-kit-agent` が使う `process-wrap` 10 と両立しない。
 
 ランタイムは Horizon のワークスペースの外に、自分のワークスペース(`agent/`、自分の `Cargo.lock`)として置く。ビルドの出力はルートの `target/` に置くので、バイナリは `target/<profile>/rad-agent` にできる。
 
@@ -250,7 +250,7 @@ ACP は SDK(`agent-client-protocol` 5.9.0)の上に書く。行の読み書き�
 
 五つ目に載せたまとまりで、最初はモデルと effort(`agent/src/acp/options.rs`、`agent/src/provider.rs`)。形は、ACP の仕様(schema 1.22.0 と変更履歴)と、claude-agent-acp・codex-acp・goose・OpenCode・Qwen Code・Cline・pi-acp・Gemini CLI・Kimi CLI、クライアントの Zed・CodeCompanion・avante を調べて決めた(2026-12-02 時点)。多くが同じなのは、option をセッションごとに持ち、変わるたびに全部を `config_option_update` で送ること、モデルは id・分類とも `model` の選択式、effort はモデルとは別の分類 `thought_level` の選択式で、モデルを替えると作り直すこと、承認の方針は分類 `mode` に置くこと。分かれるのは、effort の id、「既定」の選択肢を置くか、resume をまたいで持ち越すか。
 
-- **モデル**: id `model`、分類 `model`。`rad-agent configure` で入れたプロバイダごとのグループ(group の id と名前はプロバイダの名前。ビューの `horizon set-model` はこの名前で探す)で、値は `プロバイダ/モデル`(最初の `/` で分ける)。一覧は、鍵があるプロバイダごとに oi-kit の provider の `fetch_supported_models` を、最初の `session/new` か `session/resume` の後で要求とは別に読み、読めたらそのセッションに `config_option_update` を送る。設定のファイルが変われば一覧も読み直し、開いているセッションに、変わった option を `config_option_update` で送る。読めないプロバイダは、その定義が挙げるモデル。鍵がないプロバイダもグループとして残し、そのモデルを選んだセッションのターンは ACP の `auth_required` で終わる(`docs/provider-configuration.md`)。セッションの今のモデルは、一覧になくても足す。入れてあるプロバイダのモデルなら、一覧になくても選べる。
+- **モデル**: id `model`、分類 `model`。`rad-agent configure` で入れたプロバイダごとのグループ(group の id と名前はプロバイダの名前。ビューの `horizon set-model` はこの名前で探す)で、値は `プロバイダ/モデル`(最初の `/` で分ける)。一覧は、鍵があるプロバイダごとに oi-kit の provider の `fetch_supported_models` を、最初の `session/new` か `session/resume` の後で要求とは別に読み、読めたらそのセッションに `config_option_update` を送る。設定のファイルが変われば一覧も読み直し、開いているセッションに、変わった option を `config_option_update` で送る。読めないプロバイダは、その定義が挙げるモデル(挙げていなければ oi-kit のモデルのカタログが挙げるモデル)。鍵がないプロバイダもグループとして残し、そのモデルを選んだセッションのターンは ACP の `auth_required` で終わる(`docs/provider-configuration.md`)。セッションの今のモデルは、一覧になくても足す。入れてあるプロバイダのモデルなら、一覧になくても選べる。
 - **effort**: id `effort`、分類 `thought_level`、値は oi-kit の段階 `off`・`low`・`medium`・`high`・`max`。カタログ(プロバイダの名前、その定義の `catalog_provider_id`、wire の名前の順に引く)が推論しないとするモデルには出さず、知らないモデルにはすべての段階を出す。既定は `default_model` の `effort`(`none` は `off`、`minimal` は `low`、`xhigh` は `high` に寄せる)、なければ `medium`。送り方は届く先で分ける。OpenAI 自身(組み込みの `openai`)には oi-kit の OpenAI の provider(`OpenAiProviderBuilder`、`native_openai`)で届き、effort は oi-kit の effort として渡す(その provider はモデルを Responses API に送り、そこの形で effort を付ける。chat completions は `gpt-6.2-sol` などでツールと `reasoning_effort` を同時に受けない)。ほかの届く先には、要求の `reasoning_effort` として渡し、言葉はカタログがそのモデルについて挙げる言葉から oi-kit の好みの順で選ぶ(挙げていなければ段階の最初の言葉)。oi-kit の OpenAI 互換の形は、OpenAI の推論モデルと認めたものにしか effort を送らず、その判定は system の役割なども変えるので、それには頼らない。
 - **変えたとき**: `session/set_config_option`(値は `type: "id"` の形)で、記録に `model_change` か `thinking_level_change` を書き、`config_option_update` を送ってから、その時点の option を返す。知らない id、届かない項目のモデル、そのモデルが取らない effort は `-32602` で断る。効くのは次のターンから(ターンの始めに、記録の最後の選択でモデルを組む)。窓の大きさはモデルごとに調べる。
 - **始めと resume**: `session/new` と `session/resume` の返事に option を入れる。resume では返事の前、会話の送り直しの後に `config_option_update` も送る(ビューは resume の返事の option を読まず、更新を読む)。記録の最後の選択から戻し、届かなくなった項目のモデルは既定に、取らない effort は既定の effort に戻す。
@@ -278,7 +278,7 @@ ACP は SDK(`agent-client-protocol` 5.9.0)の上に書く。行の読み書き�
 - **名前**: oi-kit の `<server>__<tool>`(`board__board_read`)。ビューは名前の形を前提にしていない。
 - **承認**: 呼び出しの事実(`Reach`)に「クライアントが渡したツールで、サーバーが読み取りだけと言っているか」(`readOnlyHint`)を足し、判定はそれだけを見る。読み取りだけのものは聞かず、それ以外は一回ごとに聞く。
 - **説明の扱い**: `_meta.horizon.trustedDescriptions` が付いたサーバーのツールの説明だけを judge に渡す(「judge と承認の方針」)。サーバーの説明文(instructions)は、system prompt の先頭部分を変えないため入れない。
-- oi-kit の `ExtensionOperation`・`ExtensionSource`・`ExtensionManager` を使う。rmcp 3.9 の client は `server/discover`(MCP 2026-07-28)から始め、知らないサーバーには `initialize` で入り直す。
+- oi-kit の `ExtensionOperation`・`ExtensionSource`・`ExtensionManager` を使う。rmcp の client は `server/discover`(MCP 2026-07-28)から始め、知らないサーバーには `initialize` で入り直す。
 
 #### 文脈の管理
 

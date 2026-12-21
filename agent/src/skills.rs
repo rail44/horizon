@@ -19,10 +19,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
-use goose_acp_types::custom_requests::{SourceEntry, SourceType};
 use oi_kit_agent::command::Command;
 use oi_kit_agent::operation::{ConversationEffect, Emitter, Operation, OperationResult};
-use oi_kit_agent::skills::{SkillOperation, SkillSource};
+use oi_kit_agent::skills::{Skill, SkillKind, SkillOperation, SkillSource};
 use oi_kit_provider_types::conversation::Conversation;
 use rmcp::model::Tool;
 use serde::Deserialize;
@@ -62,7 +61,7 @@ const SKIPPED: &[&str] = &["node_modules"];
 pub(crate) struct Scan {
     /// The skills, in the order they are found, the first of a name kept;
     /// those a person alone may call left out.
-    pub(crate) skills: Vec<SourceEntry>,
+    pub(crate) skills: Vec<Skill>,
     /// The `SKILL.md` files that do not read as a skill.
     pub(crate) unread: Vec<Unread>,
 }
@@ -76,7 +75,7 @@ pub(crate) struct Unread {
 
 /// The skills a session working in `root` has: its project's when
 /// `prompting` trusts it, then the user's.
-pub(crate) fn find(prompting: &Prompting, root: &Path) -> Vec<SourceEntry> {
+pub(crate) fn find(prompting: &Prompting, root: &Path) -> Vec<Skill> {
     scan(prompting, root).skills
 }
 
@@ -178,7 +177,7 @@ struct Frontmatter {
 
 /// The skill `file` is, `global` when it is the user's; `None` for one a
 /// person alone may call; why it is no skill when it does not read.
-fn read(file: &Path, global: bool) -> Result<Option<SourceEntry>, String> {
+fn read(file: &Path, global: bool) -> Result<Option<Skill>, String> {
     let text = std::fs::read_to_string(file).map_err(|why| why.to_string())?;
     let (yaml, body) = split(&text).ok_or("it has no frontmatter between `---` lines")?;
     let front = frontmatter(yaml)?;
@@ -193,8 +192,8 @@ fn read(file: &Path, global: bool) -> Result<Option<SourceEntry>, String> {
     let dir = (file.parent())
         .and_then(|dir| dir.canonicalize().ok())
         .ok_or("its directory does not resolve")?;
-    Ok(Some(SourceEntry {
-        source_type: SourceType::Skill,
+    Ok(Some(Skill {
+        kind: SkillKind::Filesystem,
         name,
         description: front.description,
         content: body.trim().to_string(),
@@ -329,11 +328,7 @@ fn entry(path: &Path, at: &Path, root: &Path) -> Entry {
 /// project's skill is listed by its directory from `root`, where the
 /// session works, so a repository and a worktree of it list theirs the
 /// same; the user's by its whole path.
-pub(crate) fn section(
-    skills: &[SourceEntry],
-    root: &Path,
-    window: Option<usize>,
-) -> Option<String> {
+pub(crate) fn section(skills: &[Skill], root: &Path, window: Option<usize>) -> Option<String> {
     if skills.is_empty() {
         return None;
     }
@@ -345,7 +340,7 @@ pub(crate) fn section(
                   acting, and follow it. Read a file a skill refers to with \
                   `load_skill(\"<skill>/<path>\")`; run its scripts from the directory given.";
     let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    let line = |skill: &SourceEntry, cap: usize| {
+    let line = |skill: &Skill, cap: usize| {
         let (description, cut) = cut(skill.description.trim(), cap);
         let more = if cut { "…" } else { "" };
         let dir = directory(skill, &root);
@@ -377,7 +372,7 @@ pub(crate) fn section(
 /// The directory of `skill` as the listing gives it: a project's from
 /// `root` (`..` for each level above it), the user's and any that is
 /// not at or above `root` by its whole path.
-fn directory(skill: &SourceEntry, root: &Path) -> String {
+fn directory(skill: &Skill, root: &Path) -> String {
     let path = Path::new(&skill.path);
     if skill.global {
         return skill.path.clone();
@@ -402,11 +397,11 @@ pub(crate) struct Found {
 
 #[async_trait]
 impl<S: HasPlace + Send + Sync> SkillSource<S> for Found {
-    async fn skills(&self, session: &S) -> Result<Vec<SourceEntry>> {
+    async fn skills(&self, session: &S) -> Result<Vec<Skill>> {
         Ok(find(&self.prompting, session.place().root()))
     }
 
-    async fn read_supporting_file(&self, skill: &SourceEntry, relative: &Path) -> Result<String> {
+    async fn read_supporting_file(&self, skill: &Skill, relative: &Path) -> Result<String> {
         let path = Path::new(&skill.path).join(relative);
         let size = std::fs::metadata(&path)?.len();
         if size > MAX_FILE_BYTES {
@@ -457,7 +452,7 @@ impl<S: HasPlace + Send + Sync + 'static> Skills<S> {
     /// The step for `skills`, listed from `root` within a window of `window` tokens,
     /// loaded again as `prompting` finds them; `None` when there are none.
     pub(crate) fn new(
-        skills: &[SourceEntry],
+        skills: &[Skill],
         root: &Path,
         prompting: Arc<Prompting>,
         window: Option<usize>,

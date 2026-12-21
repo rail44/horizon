@@ -21,7 +21,7 @@ use oi_kit_agent::operation::{
     ConversationEffect, Emitter, Operation, OperationResult, applied, messages_since_kickoff,
     not_applicable, trailing_error, yielded_with,
 };
-use oi_kit_context_management::{CompactionModel, Templates, summarize};
+use oi_kit_context_management::{CompactionModel, Templates, UnusableSummaryError, summarize};
 use oi_kit_provider_types::conversation::Conversation;
 use oi_kit_provider_types::conversation::message::{
     Message, MessageErrorKind, MessageMetadata, ToolResponse,
@@ -134,10 +134,18 @@ where
                     summary.message,
                 ))),
             ]),
-            Err(error) => yielded_with([E::from(emit.message(Message::assistant().with_error(
-                MessageErrorKind::Other,
-                format!("The conversation could not be compacted: {error}"),
-            )))]),
+            Err(error) => {
+                let mut effects: Vec<E> = Vec::new();
+                // A summary the model billed but did not give is still usage.
+                if let Some(unusable) = error.downcast_ref::<UnusableSummaryError>() {
+                    effects.push(E::record_usage(unusable.usage.clone()));
+                }
+                effects.push(E::from(emit.message(Message::assistant().with_error(
+                    MessageErrorKind::Other,
+                    format!("The conversation could not be compacted: {error}"),
+                ))));
+                yielded_with(effects)
+            }
         }
     }
 }

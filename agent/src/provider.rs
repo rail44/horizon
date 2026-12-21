@@ -275,7 +275,7 @@ impl Models {
 
     /// The models each provider lists, read once a process; one that is not
     /// reached, or whose listing does not read, lists what its definition
-    /// names.
+    /// names or its catalog has.
     pub(crate) async fn groups(&self) -> &[Group] {
         self.listed
             .get_or_init(|| async {
@@ -562,7 +562,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_provider_that_is_not_reached_lists_what_its_definition_names() {
+    async fn a_provider_that_is_not_reached_lists_what_its_catalog_has() {
         let set_up: Vec<Definition> = (known::built_in().into_iter())
             .filter(|known| known.name == "deepseek")
             .collect();

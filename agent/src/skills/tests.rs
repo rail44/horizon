@@ -14,7 +14,7 @@ fn skill(dir: &Path, name: &str, description: &str, extra: &str) {
     .unwrap();
 }
 
-fn names(skills: &[SourceEntry]) -> Vec<(String, String)> {
+fn names(skills: &[Skill]) -> Vec<(String, String)> {
     let mut names: Vec<_> = (skills.iter())
         .map(|skill| (skill.name.clone(), skill.description.clone()))
         .collect();
@@ -149,16 +149,18 @@ fn a_repository_and_a_worktree_of_it_list_their_skills_the_same() {
     );
 }
 
-fn entry(name: &str, description: &str) -> SourceEntry {
-    serde_json::from_value(serde_json::json!({
-        "type": "skill",
-        "name": name,
-        "description": description,
-        "content": "",
-        "path": format!("/skills/{name}"),
-        "global": false,
-    }))
-    .unwrap()
+fn entry(name: &str, description: &str) -> Skill {
+    Skill {
+        kind: SkillKind::Filesystem,
+        name: name.to_string(),
+        description: description.to_string(),
+        content: String::new(),
+        path: format!("/skills/{name}"),
+        global: false,
+        writable: false,
+        supporting_files: Vec::new(),
+        properties: HashMap::new(),
+    }
 }
 
 #[test]

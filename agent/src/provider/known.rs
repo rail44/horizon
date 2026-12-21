@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use oi_kit_provider_types::base::Provider;
+use oi_kit_provider_types::canonical::catalog_model_names;
 use oi_kit_providers::api_client::{ApiClient, AuthMethod};
 use oi_kit_providers::declarative::{
     DeclarativeProviderConfig, KeyResolver, ProviderEngine, deserialize_provider_config,
@@ -200,15 +201,23 @@ impl Definition {
         ApiClient::with_timeout_and_tls(host, auth, timeout, None).ok()
     }
 
-    /// The models its definition names, without asking it.
+    /// The models its definition names, or the ones oi-kit's catalog has
+    /// for it when it names none, without asking it.
     pub(crate) fn models(&self) -> Vec<String> {
         match &self.how {
             How::OpenAi => Vec::new(),
-            How::Declared(config) => config
-                .models
-                .iter()
-                .map(|model| model.name.clone())
-                .collect(),
+            How::Declared(config) => {
+                let named: Vec<String> = config
+                    .models
+                    .iter()
+                    .map(|model| model.name.clone())
+                    .collect();
+                if named.is_empty() {
+                    catalog_model_names(config.catalog_id())
+                } else {
+                    named
+                }
+            }
         }
     }
 
