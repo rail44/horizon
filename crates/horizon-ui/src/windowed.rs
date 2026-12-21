@@ -56,7 +56,10 @@ struct Laid {
 
 struct State<K> {
     range: Range<K>,
-    /// Each built item's size as laid out.
+    /// Each built item's size as laid out: kept from when its element is
+    /// made until it is let go of. (Not by the range: the list is read
+    /// more than once as it changes, and a range left and come back to
+    /// between two reads keeps the element, which is not made again.)
     nodes: HashMap<K, Accessor<Option<(f64, f64)>>>,
     blanks: (f64, f64),
     seen: (f64, f64),
@@ -71,10 +74,7 @@ impl<K: Eq + Hash + Clone> State<K> {
     /// Takes the list's keys, and gives the range of them to build.
     fn listed(&mut self, keys: Vec<K>) -> (usize, usize) {
         let view_height = self.laid.as_ref().map(|laid| laid.view_height);
-        let range = self.range.listed(keys, view_height);
-        let kept = self.range.built();
-        self.nodes.retain(|key, _| kept.contains(key));
-        range
+        self.range.listed(keys, view_height)
     }
 
     /// Each built item's height as laid out: none for one not measured
@@ -151,7 +151,11 @@ pub fn windowed<T>(
             size.get();
             set_measured.update(|measured| *measured = measured.wrapping_add(1));
         });
-        (recorded.borrow_mut().nodes).insert(key, size);
+        (recorded.borrow_mut().nodes).insert(key.clone(), size);
+        let forgotten = recorded.clone();
+        crate::on_cleanup(move || {
+            forgotten.borrow_mut().nodes.remove(&key);
+        });
         element
     }));
     scroller.child(below);

@@ -572,6 +572,52 @@ fn a_long_history_is_scrolled_through_with_few_units_built() {
     );
 }
 
+/// Scrolled up a little at a time, the box always has a unit in view:
+/// as the range built moves, none is left built and never measured, which
+/// would stop the work on what is built until something else moved it.
+#[test]
+fn a_long_history_scrolled_up_bit_by_bit_always_shows_a_unit() {
+    let opened = open(200);
+    opened.settle();
+    let column = opened.all("column")[0];
+    // (The scrolling box's own rect is moved by its scroll: what is in
+    // view is from its height, up from where the composer starts.)
+    let height = {
+        let document = opened.app.document();
+        let document = document.borrow();
+        f64::from(
+            document
+                .get_node(column)
+                .unwrap()
+                .final_layout()
+                .size
+                .height,
+        )
+    };
+    let mut blank = Vec::new();
+    let scrolled = || {
+        let document = opened.app.document();
+        let document = document.borrow();
+        document.get_node(column).unwrap().scroll_offset().y
+    };
+    for step in 0..1000 {
+        if scrolled() <= 0. {
+            break;
+        }
+        opened.wheel(-150.);
+        let bottom = opened.span(opened.all("composer")[0]).0;
+        let top = bottom - height;
+        let shown = (opened.all("unit").into_iter())
+            .map(|unit| opened.span(unit))
+            .any(|(from, to)| to > top && from < bottom);
+        if !shown {
+            blank.push(step);
+        }
+    }
+    assert!(blank.is_empty(), "nothing shown after steps {blank:?}");
+    assert!(scrolled() <= 0., "{} short of the top", scrolled());
+}
+
 #[test]
 fn the_composer_sends_on_enter_and_grows_with_its_lines() {
     let opened = open(1);
