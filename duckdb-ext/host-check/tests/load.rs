@@ -16,7 +16,10 @@ fn extension(name: &str, variable: &str) -> PathBuf {
     let path = std::env::var_os(variable)
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            PathBuf::from(
+                std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
+            )
+            .join(format!(
                 "../target/extension/v2.0.1/host/{name}.duckdb_extension"
             ))
         });

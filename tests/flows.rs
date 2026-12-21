@@ -93,10 +93,6 @@ join = true
 /// URL, its `Authorization`, and its body.
 type Asked = Arc<Mutex<Vec<(String, String, Value)>>>;
 
-/// How long a test waits for the session list before it fails, as long as
-/// `Driven::until` waits.
-const PATIENCE: std::time::Duration = std::time::Duration::from_secs(20);
-
 struct Opened {
     app: App,
     shell: Shell,
@@ -187,13 +183,7 @@ fn open_routed(
         std::env::set_var("HORIZON_CONFIG", &config_file);
     }
 
-    let scripted =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug/horizon-scripted-agent");
-    assert!(
-        scripted.is_file(),
-        "no {}: run `cargo build --workspace` first",
-        scripted.display()
-    );
+    let scripted = support::scripted_agent();
     let mut agents = horizon::agent_program::AgentProgram::own(scripted.clone());
     let scripted = scripted.to_string_lossy().into_owned();
     // (It keeps what it is asked, for a test to read.)
@@ -296,9 +286,8 @@ fn open_routed(
         support::name_agent(&mut config, "other", &toml::to_string(&entry).unwrap());
     }
 
-    let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/wasm32-wasip3/debug");
     let extensions = ["flows", "agent", "credentials"]
-        .map(|name| built.join(format!("horizon_{name}_plugin.wasm")))
+        .map(support::extension)
         .to_vec();
     let (app, shell, _) = support::open_shell(
         1200,
@@ -415,22 +404,28 @@ impl Opened {
         what: &str,
         mut met: impl FnMut(&HostedActivity, Option<&str>) -> bool,
     ) -> (HostedActivity, Option<String>) {
-        let started = std::time::Instant::now();
-        loop {
-            self.settle();
-            let doing = self.doing(session);
-            if let Some((hosted, detail)) = &doing
-                && met(hosted, detail.as_deref())
-            {
-                return doing.expect("the summary read");
-            }
-            assert!(
-                started.elapsed() < PATIENCE,
-                "no {what}; the last summary of {}: {doing:?}",
-                session.as_uuid()
-            );
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        let found = std::cell::RefCell::new(None);
+        self.until_with(
+            what,
+            || {
+                let doing = self.doing(session);
+                let matched = doing
+                    .as_ref()
+                    .is_some_and(|(hosted, detail)| met(hosted, detail.as_deref()));
+                if matched {
+                    *found.borrow_mut() = doing;
+                }
+                matched
+            },
+            || {
+                format!(
+                    "the last summary of {}: {:?}",
+                    session.as_uuid(),
+                    self.doing(session)
+                )
+            },
+        );
+        found.into_inner().expect("the summary read")
     }
 
     /// How many of the agent's sessions the agent was asked to end.

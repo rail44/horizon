@@ -22,7 +22,10 @@ fn scip_cli() -> PathBuf {
     let path = std::env::var_os("SCIP_CLI")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/tools/scip-v0.10.0/scip")
+            PathBuf::from(
+                std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
+            )
+            .join("../target/tools/scip-v0.10.0/scip")
         });
     assert!(
         path.exists(),

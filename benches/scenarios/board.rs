@@ -64,7 +64,7 @@ fn board(width: u32, items: Vec<Item>, given: &[&str]) -> Stage {
     assert!(made.success());
     write(&project, &scratch.join("data"), items);
 
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = support::package_dir();
     let extensions = horizon::extension::own_in(&root.join("target/debug"));
     let mut shell = None::<Shell>;
     let mut stage = Stage::new(width, 800, css(), || {

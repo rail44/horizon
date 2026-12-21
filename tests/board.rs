@@ -116,9 +116,7 @@ fn open_in(items: Vec<Item>, width: u32, config: horizon_config::RawConfig) -> O
         width,
         600,
         Opening {
-            extensions: vec![
-                support::package_dir().join("target/wasm32-wasip3/debug/horizon_board_plugin.wasm"),
-            ],
+            extensions: vec![support::extension("board")],
             config,
             ..Opening::default()
         },

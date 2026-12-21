@@ -22,8 +22,13 @@
 [[profile.default.overrides]]
 # The shell's own tests over a real daemon (`tests/terminald.rs`) are in
 # the group for the same reason: each starts a daemon and waits on it
-# against a wall clock.
-filter = 'binary_id(horizon-terminald::e2e) + binary_id(horizon::terminald)'
+# against a wall clock. So are `horizon-terminald`'s own unit tests
+# (`crates/horizon-terminald/src/{next_image,handover,pty}/tests.rs`): they
+# open real PTYs too, and
+# `next_image::tests::a_next_image_that_does_not_start_leaves_the_terminals_here`
+# timed out at 20 s in two gate runs (2026-12-15 and 12-17) and passes
+# alone in 0.06 s.
+filter = 'binary_id(horizon-terminald::e2e) + binary_id(horizon-terminald::bin/horizon-terminald) + binary_id(horizon::terminald)'
 test-group = 'daemon-e2e'
 
 # Three at once, not one (2026-11-19): one at a time, the group's 53 tests

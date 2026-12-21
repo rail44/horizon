@@ -52,9 +52,7 @@ fn open() -> Opened {
         1200,
         800,
         Opening {
-            extensions: vec![
-                support::package_dir().join("target/wasm32-wasip3/debug/horizon_image_plugin.wasm"),
-            ],
+            extensions: vec![support::extension("image")],
             open_url: Some(Rc::new(move |url: &str| {
                 handed.borrow_mut().push(url.to_string())
             })),

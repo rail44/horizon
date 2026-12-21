@@ -250,8 +250,8 @@ pub(crate) mod styles {
                        white-space: nowrap; overflow: hidden; cursor: grab; opacity: 0; }
         /* (It takes a press while it does not show too: the pointer is over
            the pane, and it shows, wherever it can be pressed.) */
-        .pane:hover > .tag, .pane > .tag.in-mode { opacity: 1; }
-        .pane:hover > .tag.away, .pane > .tag.away { opacity: 0; pointer-events: none; }
+        .pane:hover > .tag, &.in-mode .pane > .tag { opacity: 1; }
+        &.moving .pane > .tag { opacity: 0; pointer-events: none; }
         .tag > .tag-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
         .tag:hover { color: var(--text); }
         .tag > .tag-close { flex: none; width: var(--u16); text-align: center;
@@ -1456,6 +1456,7 @@ pub fn view(spawn: Spawn, opening: Opening) -> (El, Shell) {
                     .with(Option::is_some)
                     .then_some(styles::RESIZING),
                 shell.moving_any().then_some(styles::MOVING),
+                shell.mode.get().then_some(styles::IN_MODE),
             )
         })
         // On the keys' way in: a view with the focus, a terminal above

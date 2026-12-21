@@ -315,7 +315,9 @@ fn names(contents: &str, name: &str) -> bool {
 /// top-level key, extension grant key and core command id the code accepts.
 #[test]
 fn config_example_parses_and_names_every_recognized_key_and_core_command() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../config.example.toml");
+    let path =
+        PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"))
+            .join("../../config.example.toml");
     let contents = std::fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
 
@@ -345,6 +347,13 @@ fn config_example_parses_and_names_every_recognized_key_and_core_command() {
             "config.example.toml does not name section `{}`",
             section.name
         );
+        for key in section.known_keys {
+            assert!(
+                names(&contents, key),
+                "config.example.toml does not name key `{key}` of section `{}`",
+                section.name
+            );
+        }
     }
     for key in warnings::EXTENSION_GRANT_KEYS {
         assert!(

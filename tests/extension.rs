@@ -31,9 +31,7 @@ use support::OnTheShell;
 /// The component of the extension built from `plugins/<name>`, where
 /// cargo builds it.
 fn built(name: &str) -> PathBuf {
-    support::package_dir().join(format!(
-        "target/wasm32-wasip3/debug/horizon_{name}_plugin.wasm"
-    ))
+    support::extension(name)
 }
 
 /// The Markdown view's component.
@@ -1933,13 +1931,7 @@ fn offline_agent() -> (
     Arc<horizon::agent_program::AgentProgram>,
     Arc<horizon::process::Starter>,
 ) {
-    let root = support::package_dir();
-    let program = root.join("target/debug/rad-agent");
-    assert!(
-        program.is_file(),
-        "no {}: run `scripts/agent.sh build` first",
-        program.display()
-    );
+    let program = support::rad_agent();
     let dir = support::scratch();
     let path = dir.path();
     std::fs::write(
@@ -2205,13 +2197,7 @@ fn the_agent_extension_starts_a_session_another_extension_prompts() {
 /// is `cat`, which answers nothing. With `named`, the settings name the
 /// scripted agent as `other`.
 fn the_fixture_with_agents(named: bool) -> Opened {
-    let scripted =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug/horizon-scripted-agent");
-    assert!(
-        scripted.is_file(),
-        "no {}: run `cargo build --workspace` first",
-        scripted.display()
-    );
+    let scripted = support::scripted_agent();
     let scripted = scripted.to_string_lossy().into_owned();
     let mut config = horizon_config::RawConfig::default();
     let grant = horizon_config::RawExtensionGrant {

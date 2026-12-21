@@ -68,11 +68,7 @@ fn open_in(width: u32, agent: Option<PathBuf>, config: horizon_config::RawConfig
     // Only the extensions these use, as each one read takes a while: the
     // wiki, and the agent's, which provides the wiki its sessions
     // (`horizon-ext:agent/sessions`).
-    let built = support::package_dir().join("target/wasm32-wasip3/debug");
-    let extensions = vec![
-        built.join("horizon_wiki_plugin.wasm"),
-        built.join("horizon_agent_plugin.wasm"),
-    ];
+    let extensions = vec![support::extension("wiki"), support::extension("agent")];
     let agent = agent.map(horizon::agent_program::AgentProgram::own);
     // (The test's person has permitted its agent.)
     let mut config = config;
@@ -533,12 +529,7 @@ fn a_selection_in_a_lists_item_is_read_as_its_text() {
 
 #[test]
 fn a_comment_is_answered_by_the_threads_agent_session() {
-    let program = support::package_dir().join("target/debug/horizon-scripted-agent");
-    assert!(
-        program.is_file(),
-        "no {}: run `cargo build --workspace` first",
-        program.display()
-    );
+    let program = support::scripted_agent();
     let opened = open_with(900, Some(program));
     opened.comment_on("helper", "Which helper?");
 

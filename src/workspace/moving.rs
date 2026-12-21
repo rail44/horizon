@@ -195,15 +195,6 @@ impl Shell {
 pub(super) fn tag(shell: Shell, pane: PaneId) -> El {
     el("div")
         .class(styles::TAG)
-        // (What it shows by is on the tag itself, not on the pane or the
-        // page: a class an element around it gains is not taken into its
-        // style in every case.)
-        .class(move || {
-            (
-                shell.mode.get().then_some(styles::IN_MODE),
-                shell.moving_any().then_some(styles::AWAY),
-            )
-        })
         .attr("title", "Drag to move this view")
         .child(Icon::DotsSixVertical)
         .child(

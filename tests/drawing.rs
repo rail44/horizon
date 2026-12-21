@@ -274,9 +274,7 @@ fn open_at(url: String, program: Vec<String>) -> Opened {
         1200,
         800,
         Opening {
-            extensions: vec![
-                support::package_dir().join("target/wasm32-wasip3/debug/horizon_web_plugin.wasm"),
-            ],
+            extensions: vec![support::extension("web")],
             config,
             starter: Some(Arc::new(horizon::process::Starter::default())),
             ..Opening::default()

@@ -41,17 +41,13 @@ fn open() -> Opened {
 /// keys of what has the focus (`plugins/status-bar`).
 fn open_with_the_bar() -> Opened {
     open_with(Opening {
-        extensions: vec![
-            support::package_dir()
-                .join("target/wasm32-wasip3/debug/horizon_status_bar_plugin.wasm"),
-        ],
+        extensions: vec![support::extension("status_bar")],
         ..Opening::default()
     })
 }
 
 fn open_with(opening: Opening) -> Opened {
-    let sessions =
-        support::package_dir().join("target/wasm32-wasip3/debug/horizon_sessions_plugin.wasm");
+    let sessions = support::extension("sessions");
     let mut extensions = vec![sessions];
     extensions.extend(opening.extensions.iter().cloned());
     let (app, shell, root) = support::open_shell(

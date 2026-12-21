@@ -52,7 +52,7 @@ const SIZE: (u32, u32) = (900, 700);
 /// A shell with the extensions it comes with, its agent the scripted one,
 /// whose sessions come with `turns` turns of history.
 fn shell(turns: usize) -> (Stage, Shell) {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = support::package_dir();
     let program = root.join("target/debug/horizon-scripted-agent");
     assert!(
         program.is_file(),

@@ -379,9 +379,15 @@ pub trait Driven {
     }
 
     /// Settles the page ([`settle`]) until `met`, failing with `what` and
+    /// what `shown` says if that does not come in time.
+    fn until_with(&self, what: &str, met: impl FnMut() -> bool, shown: impl Fn() -> String) {
+        wait(what, met, || self.settle(), shown);
+    }
+
+    /// Settles the page ([`settle`]) until `met`, failing with `what` and
     /// what is shown if that does not come in time.
     fn until(&self, what: &str, met: impl FnMut() -> bool) {
-        wait(what, met, || self.settle(), || self.shown());
+        self.until_with(what, met, || self.shown());
     }
 
     /// A key pressed alone, as a keyboard presses it ([`key`]).

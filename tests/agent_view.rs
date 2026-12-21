@@ -41,13 +41,7 @@ struct Opened {
 
 /// The scripted agent, where cargo builds it.
 fn scripted() -> std::path::PathBuf {
-    let program = support::package_dir().join("target/debug/horizon-scripted-agent");
-    assert!(
-        program.is_file(),
-        "no {}: run `cargo build --workspace` first",
-        program.display()
-    );
-    program
+    support::scripted_agent()
 }
 
 /// The arguments Horizon's own agent of `agents` is started with.
@@ -132,7 +126,7 @@ fn open_shell_in(
 }
 
 /// [`open_shell_in`], the shell reading the extensions `more` too, each
-/// by its file's name.
+/// by its name.
 fn open_shell_reading(
     agents: horizon::agent_program::AgentProgram,
     model: Workspace,
@@ -154,19 +148,18 @@ fn open_shell_reading(
 }
 
 /// A shell opened with `opening`, reading the agent's extension, the
-/// status bar's and `more`, each by its file's name.
+/// status bar's and `more`, each by its name.
 fn open_shell_opening(more: &[&str], opening: Opening) -> Opened {
     // (What the extensions keep is kept in a data home of the test's
     // own: the agent's keeps the ACP registry there.)
     let scratch = support::scratch();
     let data = scratch.path().to_path_buf();
     unsafe { std::env::set_var("HORIZON_DATA_HOME", &data) };
-    let built = support::package_dir().join("target/wasm32-wasip3/debug");
     let mut extensions = vec![
-        built.join("horizon_agent_plugin.wasm"),
-        built.join("horizon_status_bar_plugin.wasm"),
+        support::extension("agent"),
+        support::extension("status_bar"),
     ];
-    extensions.extend(more.iter().map(|name| built.join(name)));
+    extensions.extend(more.iter().map(|name| support::extension(name)));
     let opened_urls = Rc::new(RefCell::new(Vec::new()));
     let log = opened_urls.clone();
     let (app, shell, _) = support::open_shell(
@@ -2916,7 +2909,7 @@ impl ReadAgain {
 }
 
 fn agent_built() -> PathBuf {
-    support::package_dir().join("target/wasm32-wasip3/debug/horizon_agent_plugin.wasm")
+    support::extension("agent")
 }
 
 #[test]
@@ -3239,12 +3232,7 @@ fn an_agents_images_are_drawn_small_and_a_press_opens_one() {
 #[test]
 fn an_image_the_agents_markdown_names_is_drawn_or_named_and_a_press_opens_it() {
     use horizon::workspace::Modal;
-    let mut opened = open_reading(
-        0,
-        horizon_config::RawConfig::default(),
-        &[],
-        &["horizon_image_plugin.wasm"],
-    );
+    let mut opened = open_reading(0, horizon_config::RawConfig::default(), &[], &["image"]);
     // (The session works where the control plane's `new` was asked from:
     // `/tmp`.)
     let under = tempfile::Builder::new()

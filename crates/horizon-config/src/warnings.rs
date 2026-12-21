@@ -21,7 +21,7 @@ pub(crate) struct Section {
     pub(crate) name: &'static str,
     /// Keys some section's typed `Raw*Config` still reads. Anything else in
     /// this section's table is a probable typo.
-    known_keys: &'static [&'static str],
+    pub(crate) known_keys: &'static [&'static str],
 }
 
 pub(crate) const SECTIONS: &[Section] = &[

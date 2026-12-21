@@ -21,6 +21,41 @@ pub fn package_dir() -> PathBuf {
     PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"))
 }
 
+/// The built component of the extension `name` (`plugins/<name>`), where
+/// `./scripts/extensions.sh build` leaves it. Fails with what to run when
+/// it is not there.
+#[allow(dead_code, reason = "each test file uses what it needs of it")]
+pub fn extension(name: &str) -> PathBuf {
+    built(
+        &format!("target/wasm32-wasip3/debug/horizon_{name}_plugin.wasm"),
+        "./scripts/extensions.sh build",
+    )
+}
+
+/// The scripted agent (`horizon-scripted-agent`), where
+/// `cargo build -p horizon-scripted-agent` leaves it. Fails with what to
+/// run when it is not there.
+#[allow(dead_code, reason = "each test file uses what it needs of it")]
+pub fn scripted_agent() -> PathBuf {
+    built(
+        "target/debug/horizon-scripted-agent",
+        "cargo build -p horizon-scripted-agent",
+    )
+}
+
+/// The real agent's program (`rad-agent`), where `./scripts/agent.sh build`
+/// leaves it. Fails with what to run when it is not there.
+#[allow(dead_code, reason = "each test file uses what it needs of it")]
+pub fn rad_agent() -> PathBuf {
+    built("target/debug/rad-agent", "./scripts/agent.sh build")
+}
+
+fn built(relative: &str, command: &str) -> PathBuf {
+    let path = package_dir().join(relative);
+    assert!(path.is_file(), "no {}: run {command} first", path.display());
+    path
+}
+
 /// A directory of a test's own: a name of its own each time, removed when
 /// it drops.
 #[allow(dead_code, reason = "each test file uses what it needs of it")]

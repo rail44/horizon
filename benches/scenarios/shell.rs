@@ -172,9 +172,7 @@ fn open_with_the_list(panes: usize) -> (Stage, Shell) {
         "#,
     )
     .expect("a configuration");
-    let extensions = horizon::extension::own_in(
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug"),
-    );
+    let extensions = horizon::extension::own_in(&support::package_dir().join("target/debug"));
     let mut shell = None;
     let mut stage = Stage::new(SIZE.0, SIZE.1, css(), || {
         let spawn: Spawn = Box::new(|_| support::shell("sh", TerminalSize::new(80, 24)));

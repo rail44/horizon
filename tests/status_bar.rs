@@ -26,10 +26,7 @@ fn open() -> Opened {
         1200,
         800,
         Opening {
-            extensions: vec![
-                support::package_dir()
-                    .join("target/wasm32-wasip3/debug/horizon_status_bar_plugin.wasm"),
-            ],
+            extensions: vec![support::extension("status_bar")],
             ..Opening::default()
         },
     );
@@ -199,8 +196,7 @@ fn a_status_bar_used_in_place_of_the_shells_is_shown_there() {
     // in while the bar is being written.
     let directory = support::scratch();
     let tried = directory.path().join("tried.wasm");
-    let built =
-        support::package_dir().join("target/wasm32-wasip3/debug/horizon_status_bar_plugin.wasm");
+    let built = support::extension("status_bar");
     std::fs::copy(built, &tried).unwrap();
 
     let opened = open();
