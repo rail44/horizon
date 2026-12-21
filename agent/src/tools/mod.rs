@@ -152,6 +152,76 @@ impl Reached {
     }
 }
 
+/// The name of one of the agent's own tools: the closed set its groups
+/// offer and its `task` tools, as the wire names calls them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum ToolName {
+    Bash,
+    BashStop,
+    FsRead,
+    FsGlob,
+    FsGrep,
+    FsWrite,
+    FsEdit,
+    WebSearch,
+    WebFetch,
+    Task,
+    TaskStop,
+    WorktreeEnter,
+}
+
+/// What a string that names no tool is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct UnknownTool(pub(crate) String);
+
+impl std::fmt::Display for UnknownTool {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl ToolName {
+    /// Its wire name.
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Bash => "bash",
+            Self::BashStop => "bash_stop",
+            Self::FsRead => "fs_read",
+            Self::FsGlob => "fs_glob",
+            Self::FsGrep => "fs_grep",
+            Self::FsWrite => "fs_write",
+            Self::FsEdit => "fs_edit",
+            Self::WebSearch => "web_search",
+            Self::WebFetch => "web_fetch",
+            Self::Task => "task",
+            Self::TaskStop => "task_stop",
+            Self::WorktreeEnter => "worktree_enter",
+        }
+    }
+}
+
+impl std::str::FromStr for ToolName {
+    type Err = UnknownTool;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        Ok(match name {
+            "bash" => Self::Bash,
+            "bash_stop" => Self::BashStop,
+            "fs_read" => Self::FsRead,
+            "fs_glob" => Self::FsGlob,
+            "fs_grep" => Self::FsGrep,
+            "fs_write" => Self::FsWrite,
+            "fs_edit" => Self::FsEdit,
+            "web_search" => Self::WebSearch,
+            "web_fetch" => Self::WebFetch,
+            "task" => Self::Task,
+            "task_stop" => Self::TaskStop,
+            "worktree_enter" => Self::WorktreeEnter,
+            _ => return Err(UnknownTool(name.to_string())),
+        })
+    }
+}
+
 /// A group of built-in tools: the tools it offers, how it runs a call of
 /// one, what such a call reaches (the facts the approval decides from) and
 /// how the client is shown it.
@@ -161,7 +231,7 @@ pub(crate) trait Group: ShowsCalls {
     fn definitions(&self) -> Vec<Tool>;
 
     /// Whether its tool `name` is offered to a session that writes nowhere.
-    fn offered_writing_nowhere(&self, name: &str) -> bool;
+    fn offered_writing_nowhere(&self, name: ToolName) -> bool;
 
     /// Runs a call of its tool `name` the approval let run. A read outside
     /// what the session may read without asking is one the approval asked
@@ -169,7 +239,7 @@ pub(crate) trait Group: ShowsCalls {
     async fn run(
         &self,
         working: &Working,
-        name: &str,
+        name: ToolName,
         arguments: Value,
         cancel: &CancellationToken,
     ) -> output::Response;
@@ -177,12 +247,12 @@ pub(crate) trait Group: ShowsCalls {
     /// What a call of `name` with `arguments` reaches; `None` when the tool
     /// is not its own, or the call does not read (it is answered with an
     /// error, reaching nothing).
-    fn reach(&self, working: &Working, name: &str, arguments: &Value) -> Option<Reach>;
+    fn reach(&self, working: &Working, name: ToolName, arguments: &Value) -> Option<Reach>;
 
     /// What its tool `name` says of itself, as the model is told it.
-    fn description(&self, name: &str) -> Option<String> {
+    fn description(&self, name: ToolName) -> Option<String> {
         (self.definitions().into_iter())
-            .find(|tool| tool.name == name)
+            .find(|tool| tool.name == name.as_str())
             .and_then(|tool| tool.description.map(|description| description.to_string()))
     }
 }
@@ -195,7 +265,13 @@ impl Provider {
     fn offered(&self, working: &Working) -> Vec<Tool> {
         let writes_nowhere = working.writes_nowhere();
         (self.0.definitions().into_iter())
-            .filter(|tool| !writes_nowhere || self.0.offered_writing_nowhere(&tool.name))
+            .filter(|tool| {
+                !writes_nowhere
+                    || tool
+                        .name
+                        .parse::<ToolName>()
+                        .is_ok_and(|name| self.0.offered_writing_nowhere(name))
+            })
             .collect()
     }
 }
@@ -214,13 +290,17 @@ impl<S: HasPlace + Send + Sync + 'static> ToolProvider<S> for Provider {
         emit: &Emitter,
     ) -> Result<CallToolResult, ErrorData> {
         let working = session.working();
-        if !(self.offered(&working).iter()).any(|tool| tool.name == call.name) {
+        let name =
+            call.name.parse::<ToolName>().ok().filter(|name| {
+                (self.offered(&working).iter()).any(|tool| tool.name == name.as_str())
+            });
+        let Some(name) = name else {
             let message = format!("`{}` is not a tool of this session", call.name);
             return Ok(output::error(message).into_result());
-        }
+        };
         let arguments = Value::Object(call.arguments.unwrap_or_default());
         Ok((self.0)
-            .run(&working, &call.name, arguments, emit.cancel_token())
+            .run(&working, name, arguments, emit.cancel_token())
             .await
             .into_result())
     }
@@ -229,28 +309,26 @@ impl<S: HasPlace + Send + Sync + 'static> ToolProvider<S> for Provider {
 /// `arguments` as the input of tool `name`, or the response that says why
 /// they are not.
 pub(crate) fn decoded<T: serde::de::DeserializeOwned>(
-    name: &str,
+    name: ToolName,
     arguments: Value,
 ) -> Result<T, output::Response> {
     serde_json::from_value(arguments)
-        .map_err(|error| output::error(format!("invalid {name} input: {error}")))
+        .map_err(|error| output::error(format!("invalid {} input: {error}", name.as_str())))
 }
 
 /// The response to a call of tool `name` that a group does not have.
-pub(crate) fn not_a_tool(name: &str) -> output::Response {
-    output::error(format!("no tool `{name}`"))
+pub(crate) fn not_a_tool(name: ToolName) -> output::Response {
+    output::error(format!("no tool `{}`", name.as_str()))
 }
 
 /// The built-in groups, as the tests call them: the file tools, `bash`,
 /// the web tools with `search`, and the worktree.
 #[cfg(test)]
 fn groups(search: Option<&Arc<dyn Search>>) -> Vec<Arc<dyn Group>> {
-    vec![
-        Arc::new(fs::Files),
-        Arc::new(bash::Shell),
-        Arc::new(web::Web::new(search.cloned())),
-        Arc::new(worktree::Worktree),
-    ]
+    crate::assembly::tool_groups(&crate::Services {
+        search: search.cloned(),
+        ..crate::Services::default()
+    })
 }
 
 /// Runs a call of built-in tool `name`, as its group does.
@@ -262,9 +340,15 @@ async fn run(
     arguments: Value,
     cancel: &CancellationToken,
 ) -> output::Response {
+    let name: ToolName = name.parse().expect("a built-in tool");
     let groups = groups(search);
     let group = (groups.iter())
-        .find(|group| group.definitions().iter().any(|tool| tool.name == name))
+        .find(|group| {
+            group
+                .definitions()
+                .iter()
+                .any(|tool| tool.name == name.as_str())
+        })
         .expect("a built-in tool");
     group.run(place, name, arguments, cancel).await
 }
@@ -277,6 +361,7 @@ fn reach(
     name: &str,
     arguments: Value,
 ) -> Option<Reach> {
+    let name: ToolName = name.parse().expect("a built-in tool");
     (groups(search).iter()).find_map(|group| group.reach(place, name, &arguments))
 }
 

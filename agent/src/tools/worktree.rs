@@ -27,13 +27,11 @@ use tokio_util::sync::CancellationToken;
 use super::bash::GIT_ROUTING;
 use super::input::{self, NoArguments};
 use super::output::{self as response, Response};
-use super::{Group, HasPlace, Reach, Working, decoded, not_a_tool, schema};
+use super::{Group, HasPlace, Reach, ToolName, Working, decoded, not_a_tool, schema};
 use crate::parts::{Part, Severity, Shown, ShowsCalls};
 use crate::record::{Record, fold};
 use crate::reports::calls_unanswered;
 
-/// The name of the tool.
-pub(crate) const TOOL: &str = "worktree_enter";
 /// Where worktrees are made, under the repository's top level.
 const WORKTREES: &str = ".horizon/worktrees";
 /// The prefix of a worktree's branch.
@@ -207,7 +205,10 @@ pub(crate) fn entered(conversation: &Conversation) -> Option<Entered> {
     let contents = || conversation.iter().flat_map(|message| &message.content);
     let calls: Vec<&str> = contents()
         .filter_map(MessageContent::as_tool_request)
-        .filter(|request| (request.tool_call.as_ref()).is_ok_and(|call| call.name.as_ref() == TOOL))
+        .filter(|request| {
+            (request.tool_call.as_ref())
+                .is_ok_and(|call| call.name.as_ref() == ToolName::WorktreeEnter.as_str())
+        })
         .map(|request| request.id.as_str())
         .collect();
     contents()
@@ -675,9 +676,9 @@ pub(crate) struct Worktree;
 impl Worktree {
     /// Whether `arguments` are the input of `name`, `worktree_enter`: it
     /// takes none.
-    fn parse(name: &str, arguments: Value) -> Result<(), Response> {
+    fn parse(name: ToolName, arguments: Value) -> Result<(), Response> {
         match name {
-            TOOL => decoded::<NoArguments>(name, arguments).map(|_| ()),
+            ToolName::WorktreeEnter => decoded::<NoArguments>(name, arguments).map(|_| ()),
             other => Err(not_a_tool(other)),
         }
     }
@@ -689,7 +690,7 @@ impl Group for Worktree {
         let tool =
             |name: &'static str, description: String, schema| Tool::new(name, description, schema);
         vec![tool(
-            TOOL,
+            ToolName::WorktreeEnter.as_str(),
             "Move this session into a new git worktree of its repository, on a new branch \
              `horizon/<name>` at the current HEAD, made under `.horizon/worktrees/` at the \
              repository's top level. Use it when the person or the project's instructions \
@@ -705,14 +706,14 @@ impl Group for Worktree {
         )]
     }
 
-    fn offered_writing_nowhere(&self, _name: &str) -> bool {
+    fn offered_writing_nowhere(&self, _name: ToolName) -> bool {
         false
     }
 
     async fn run(
         &self,
         working: &Working,
-        name: &str,
+        name: ToolName,
         arguments: Value,
         _cancel: &CancellationToken,
     ) -> Response {
@@ -729,7 +730,7 @@ impl Group for Worktree {
     }
 
     /// It makes a worktree beside the checkout, and changes nothing in it.
-    fn reach(&self, _working: &Working, name: &str, arguments: &Value) -> Option<Reach> {
+    fn reach(&self, _working: &Working, name: ToolName, arguments: &Value) -> Option<Reach> {
         Self::parse(name, arguments.clone()).ok()?;
         Some(Reach {
             changes: Some("changes the repository"),

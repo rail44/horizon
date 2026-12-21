@@ -21,7 +21,7 @@ use crate::instructions;
 use crate::judge::{self, Definition, Judge};
 use crate::parts::{Calls, Pick, Set, Setting, SettingValue, Settings, Show};
 use crate::record::{Folded, Record, State};
-use crate::tools::{Group, HasPlace, Reach};
+use crate::tools::{Group, HasPlace, Reach, ToolName};
 
 /// The mode that changes nothing beyond the session's temporary directory.
 pub(crate) const READ_ONLY: &str = "read-only";
@@ -175,10 +175,13 @@ impl Tiers {
         let Ok(call) = &request.tool_call else {
             return asked;
         };
-        let description = match &reach.handed {
-            Some(handed) => handed.description.clone(),
-            None => (self.groups.iter()).find_map(|group| group.description(&call.name)),
-        };
+        let description =
+            match &reach.handed {
+                Some(handed) => handed.description.clone(),
+                None => call.name.parse::<ToolName>().ok().and_then(|name| {
+                    (self.groups.iter()).find_map(|group| group.description(name))
+                }),
+            };
         // Where the session works is read from git.
         let root = root.to_path_buf();
         let session = tokio::task::spawn_blocking(move || judge::Session::of(&root));
@@ -294,8 +297,9 @@ impl Tiers {
     ) -> Option<Reach> {
         let arguments = Value::Object(arguments.clone().unwrap_or_default());
         let working = session.working();
-        let built_in =
-            (self.groups.iter()).find_map(|group| group.reach(&working, tool, &arguments));
+        let built_in = tool.parse::<ToolName>().ok().and_then(|name| {
+            (self.groups.iter()).find_map(|group| group.reach(&working, name, &arguments))
+        });
         if built_in.is_some() {
             return built_in;
         }

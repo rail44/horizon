@@ -12,17 +12,22 @@ pub(crate) const PART: &str = "task";
 /// line after the header.
 const REACH: u64 = 16 * 1024;
 
-/// The role of a task that reads and writes nowhere.
-pub(crate) const EXPLORE: &str = "explore";
-/// The role of a task with the tools of the session that started it.
-pub(crate) const GENERAL: &str = "general";
+/// What a task does: the role `task` starts it in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Role {
+    /// It reads and searches and writes nowhere.
+    Explore,
+    /// It has the tools of the session that started it.
+    General,
+}
 
 /// What a session another one started with `task` is.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Task {
     pub(crate) parent: String,
-    pub(crate) role: String,
+    pub(crate) role: Role,
 }
 
 impl Task {
@@ -34,7 +39,7 @@ impl Task {
     /// Whether the session writes nowhere: its file-writing tools are not
     /// offered and its sandbox writes only its temporary directory.
     pub(crate) fn writes_nowhere(&self) -> bool {
-        self.role == EXPLORE
+        self.role == Role::Explore
     }
 }
 

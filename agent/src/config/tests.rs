@@ -244,3 +244,75 @@ fn the_example_file_sets_nothing_and_shows_every_key() {
         );
     }
 }
+
+// Capture the field names serde's derived deserializer actually accepts.
+// This independently checks the warning allowlists, including renames and
+// aliases, without adding reflection to production config loading.
+fn accepted_fields<T: serde::de::DeserializeOwned>() -> &'static [&'static str] {
+    struct Fields<'a>(&'a std::cell::Cell<&'static [&'static str]>);
+    impl<'de> serde::Deserializer<'de> for Fields<'_> {
+        type Error = serde::de::value::Error;
+
+        fn deserialize_any<V: serde::de::Visitor<'de>>(
+            self,
+            _visitor: V,
+        ) -> Result<V::Value, Self::Error> {
+            Err(serde::de::Error::custom("expected a derived struct"))
+        }
+
+        fn deserialize_struct<V: serde::de::Visitor<'de>>(
+            self,
+            _name: &'static str,
+            fields: &'static [&'static str],
+            _visitor: V,
+        ) -> Result<V::Value, Self::Error> {
+            self.0.set(fields);
+            Err(serde::de::Error::custom("field capture complete"))
+        }
+
+        serde::forward_to_deserialize_any! {
+            bool i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 char str string
+            bytes byte_buf option unit unit_struct newtype_struct seq
+            tuple tuple_struct map enum identifier ignored_any
+        }
+    }
+    let fields = std::cell::Cell::new(&[][..]);
+    let _ = T::deserialize(Fields(&fields));
+    assert!(!fields.get().is_empty(), "expected struct fields");
+    fields.get()
+}
+
+fn assert_same_keys(section: &str, warning: &[&str], accepted: &[&str]) {
+    use std::collections::BTreeSet;
+    assert_eq!(
+        warning.iter().collect::<BTreeSet<_>>(),
+        accepted.iter().collect::<BTreeSet<_>>(),
+        "[{section}] warnings must recognize exactly the deserialized keys",
+    );
+}
+
+#[test]
+fn warning_allowlists_match_deserialized_fields() {
+    assert_same_keys("top level", TOP_LEVEL_KEYS, accepted_fields::<Config>());
+    for &(section, known) in SECTION_KEYS {
+        let accepted = match section {
+            "context" => accepted_fields::<Context>(),
+            "sandbox" => accepted_fields::<Sandbox>(),
+            "grants" => accepted_fields::<RawGrantsConfig>(),
+            other => panic!("no struct to check `{other}` against"),
+        };
+        assert_same_keys(section, known, accepted);
+    }
+    assert_same_keys(
+        "default_model",
+        PAIR_KEYS,
+        accepted_fields::<RawModelPair>(),
+    );
+    // The small and decision models read the pair's first two keys only.
+    assert_eq!(&PAIR_KEYS[..2], &["provider", "model"][..]);
+    assert_same_keys(
+        "[[grants.project]]",
+        PROJECT_GRANT_KEYS,
+        accepted_fields::<RawProjectGrant>(),
+    );
+}

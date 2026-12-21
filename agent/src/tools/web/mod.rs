@@ -19,7 +19,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::input;
 use super::output::{Response, error};
-use super::{Group, Reach, Working, decoded, not_a_tool, schema};
+use super::{Group, Reach, ToolName, Working, decoded, not_a_tool, schema};
 use crate::parts::{Call, Kind, ShowsCalls};
 
 pub(crate) use fetch::fetch;
@@ -59,10 +59,10 @@ enum WebCall {
 impl WebCall {
     /// `arguments` as the input of `name`, or the response that says why
     /// they are not.
-    fn parse(name: &str, arguments: Value) -> Result<Self, Response> {
+    fn parse(name: ToolName, arguments: Value) -> Result<Self, Response> {
         Ok(match name {
-            "web_search" => Self::WebSearch(decoded(name, arguments)?),
-            "web_fetch" => Self::WebFetch(decoded(name, arguments)?),
+            ToolName::WebSearch => Self::WebSearch(decoded(name, arguments)?),
+            ToolName::WebFetch => Self::WebFetch(decoded(name, arguments)?),
             other => return Err(not_a_tool(other)),
         })
     }
@@ -88,7 +88,7 @@ impl Group for Web {
             |name: &'static str, description: String, schema| Tool::new(name, description, schema);
         let tools = vec![
             tool(
-                "web_search",
+                ToolName::WebSearch.as_str(),
                 format!(
                     "Search the public web. Returns each result's title, URL and excerpts about \
                  the query, at most {} characters of excerpts in all; read a page with \
@@ -98,7 +98,7 @@ impl Group for Web {
                 schema::<input::WebSearch>(),
             ),
             tool(
-                "web_fetch",
+                ToolName::WebFetch.as_str(),
                 "Read one public web page by its http(s) URL: HTML comes back as readable \
              Markdown, text and JSON as they are; other content types, private addresses \
              and pages over 2 MiB are refused. A host the session has not reached before is \
@@ -110,18 +110,18 @@ impl Group for Web {
             ),
         ];
         (tools.into_iter())
-            .filter(|tool| tool.name != "web_search" || self.search.is_some())
+            .filter(|tool| tool.name != ToolName::WebSearch.as_str() || self.search.is_some())
             .collect()
     }
 
-    fn offered_writing_nowhere(&self, _name: &str) -> bool {
+    fn offered_writing_nowhere(&self, _name: ToolName) -> bool {
         true
     }
 
     async fn run(
         &self,
         working: &Working,
-        name: &str,
+        name: ToolName,
         arguments: Value,
         _cancel: &CancellationToken,
     ) -> Response {
@@ -137,7 +137,7 @@ impl Group for Web {
         }
     }
 
-    fn reach(&self, working: &Working, name: &str, arguments: &Value) -> Option<Reach> {
+    fn reach(&self, working: &Working, name: ToolName, arguments: &Value) -> Option<Reach> {
         // A host a person lets it reach stays open for the session.
         let mut reach = Reach {
             keeps_hosts: true,
@@ -172,13 +172,14 @@ impl Group for Web {
 
 impl ShowsCalls for Web {
     fn call(&self, name: &str, input: &Value) -> Option<Call> {
+        let name = name.parse::<ToolName>().ok()?;
         let field = |key: &str| input.get(key).and_then(Value::as_str).unwrap_or_default();
         match name {
-            "web_search" => Some(Call::of(
+            ToolName::WebSearch => Some(Call::of(
                 format!("Search the web for {}", field("query")),
                 Kind::Search,
             )),
-            "web_fetch" => Some(Call::of(format!("Fetch {}", field("url")), Kind::Fetch)),
+            ToolName::WebFetch => Some(Call::of(format!("Fetch {}", field("url")), Kind::Fetch)),
             _ => None,
         }
     }

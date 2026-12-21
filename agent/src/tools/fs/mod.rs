@@ -22,7 +22,7 @@ use tokio_util::sync::CancellationToken;
 use super::input::{EditFiles, EditFilesArgs, Glob, Grep, ReadFile, WriteFile};
 use super::output::{Response, error};
 use super::place::Place;
-use super::{Group, Reach, Working, decoded, not_a_tool, schema};
+use super::{Group, Reach, ToolName, Working, decoded, not_a_tool, schema};
 use oi_kit_provider_types::conversation::Conversation;
 use oi_kit_provider_types::conversation::message::MessageContent;
 
@@ -80,19 +80,21 @@ fn record_with(
 /// again, unless the file changed since.
 pub(crate) fn restore_versions<'a>(
     place: &Place,
-    answered: impl IntoIterator<Item = (&'a str, &'a serde_json::Value)>,
+    answered: impl IntoIterator<Item = (ToolName, &'a serde_json::Value)>,
 ) {
     for (tool, output) in answered {
         let versions: Vec<(&str, &str)> = match tool {
-            "fs_read" | "fs_write" => (output.get("path").and_then(|path| path.as_str()))
-                .zip(
-                    output
-                        .get("content_version")
-                        .and_then(|version| version.as_str()),
-                )
-                .into_iter()
-                .collect(),
-            "fs_edit" => (output.get("edits").and_then(|edits| edits.as_array()))
+            ToolName::FsRead | ToolName::FsWrite => {
+                (output.get("path").and_then(|path| path.as_str()))
+                    .zip(
+                        output
+                            .get("content_version")
+                            .and_then(|version| version.as_str()),
+                    )
+                    .into_iter()
+                    .collect()
+            }
+            ToolName::FsEdit => (output.get("edits").and_then(|edits| edits.as_array()))
                 .into_iter()
                 .flatten()
                 .filter_map(|receipt| {
@@ -132,13 +134,13 @@ enum FileCall {
 impl FileCall {
     /// `arguments` as the input of file tool `name`, or the response that
     /// says why they are not.
-    fn parse(name: &str, arguments: Value) -> Result<Self, Response> {
+    fn parse(name: ToolName, arguments: Value) -> Result<Self, Response> {
         Ok(match name {
-            "fs_read" => Self::ReadFile(decoded(name, arguments)?),
-            "fs_glob" => Self::Glob(decoded(name, arguments)?),
-            "fs_grep" => Self::Grep(decoded(name, arguments)?),
-            "fs_write" => Self::WriteFile(decoded(name, arguments)?),
-            "fs_edit" => Self::EditFiles(decoded(name, arguments)?),
+            ToolName::FsRead => Self::ReadFile(decoded(name, arguments)?),
+            ToolName::FsGlob => Self::Glob(decoded(name, arguments)?),
+            ToolName::FsGrep => Self::Grep(decoded(name, arguments)?),
+            ToolName::FsWrite => Self::WriteFile(decoded(name, arguments)?),
+            ToolName::FsEdit => Self::EditFiles(decoded(name, arguments)?),
             other => return Err(not_a_tool(other)),
         })
     }
@@ -148,7 +150,7 @@ impl FileCall {
 const CHANGES: &str = "changes files";
 
 /// The file tools a session that writes nowhere is offered.
-const READING: &[&str] = &["fs_read", "fs_glob", "fs_grep"];
+const READING: &[ToolName] = &[ToolName::FsRead, ToolName::FsGlob, ToolName::FsGrep];
 
 #[async_trait]
 impl Group for Files {
@@ -157,7 +159,7 @@ impl Group for Files {
             |name: &'static str, description: String, schema| Tool::new(name, description, schema);
         vec![
         tool(
-            "fs_read",
+            ToolName::FsRead.as_str(),
             format!(
                 "Read a known text file or a relevant line window, with line numbers; use it \
                  rather than cat or sed in bash. The path is absolute or relative to the \
@@ -171,12 +173,12 @@ impl Group for Files {
             schema::<ReadFile>(),
         ),
         tool(
-            "fs_glob",
+            ToolName::FsGlob.as_str(),
             "Find files under a directory matching a glob pattern (e.g. `**/*.rs`).".to_string(),
             schema::<Glob>(),
         ),
         tool(
-            "fs_grep",
+            ToolName::FsGrep.as_str(),
             format!(
                 "Find where text occurs. Search one file or all files under a directory with \
                  a regular expression, optionally restricted by glob. Each match comes with \
@@ -187,7 +189,7 @@ impl Group for Files {
             schema::<Grep>(),
         ),
         tool(
-            "fs_write",
+            ToolName::FsWrite.as_str(),
             "Create or overwrite a file with the given content, creating parent directories as \
              needed. Overwriting an existing file requires it to have been read in this \
              session with no changes on disk since."
@@ -195,7 +197,7 @@ impl Group for Files {
             schema::<WriteFile>(),
         ),
         tool(
-            "fs_edit",
+            ToolName::FsEdit.as_str(),
             "Apply one or more string replacements in a single call. Batch related edits -- \
              several files, or several hunks of one file -- into one list instead of one call \
              each. Every edit is matched against the file as it was before the call, so no \
@@ -211,14 +213,14 @@ impl Group for Files {
         ]
     }
 
-    fn offered_writing_nowhere(&self, name: &str) -> bool {
+    fn offered_writing_nowhere(&self, name: ToolName) -> bool {
         READING.contains(&name)
     }
 
     async fn run(
         &self,
         working: &Working,
-        name: &str,
+        name: ToolName,
         arguments: Value,
         _cancel: &CancellationToken,
     ) -> Response {
@@ -239,7 +241,7 @@ impl Group for Files {
             .unwrap_or_else(|cause| error(format!("the tool failed: {cause}")))
     }
 
-    fn reach(&self, working: &Working, name: &str, arguments: &Value) -> Option<Reach> {
+    fn reach(&self, working: &Working, name: ToolName, arguments: &Value) -> Option<Reach> {
         let mut reach = Reach::default();
         match FileCall::parse(name, arguments.clone()).ok()? {
             FileCall::ReadFile(ReadFile { path, .. })
@@ -273,20 +275,21 @@ impl Group for Files {
 
 impl ShowsCalls for Files {
     fn call(&self, name: &str, input: &Value) -> Option<Call> {
+        let name = name.parse::<ToolName>().ok()?;
         let field = |key: &str| input.get(key).and_then(Value::as_str).unwrap_or_default();
         let path = field("path").to_string();
         Some(match name {
-            "fs_read" => Call {
+            ToolName::FsRead => Call {
                 title: format!("Read {path}"),
                 kind: Kind::Read,
                 paths: vec![path],
             },
-            "fs_write" => Call {
+            ToolName::FsWrite => Call {
                 title: format!("Write {path}"),
                 kind: Kind::Edit,
                 paths: vec![path],
             },
-            "fs_edit" => {
+            ToolName::FsEdit => {
                 let paths = edit_paths(input);
                 Call {
                     title: format!("Edit {}", paths.join(", ")),
@@ -294,7 +297,9 @@ impl ShowsCalls for Files {
                     paths,
                 }
             }
-            "fs_grep" | "fs_glob" => Call::of(format!("Search {}", field("pattern")), Kind::Search),
+            ToolName::FsGrep | ToolName::FsGlob => {
+                Call::of(format!("Search {}", field("pattern")), Kind::Search)
+            }
             _ => return None,
         })
     }
@@ -342,10 +347,12 @@ impl Part for Versions {
 /// The versions of the files the conversation's calls read and wrote.
 fn restore_answered(place: &Place, conversation: &Conversation) {
     let contents = || conversation.iter().flat_map(|message| &message.content);
-    let names: HashMap<&str, &str> = contents()
+    let names: HashMap<&str, ToolName> = contents()
         .filter_map(|content| match content {
-            MessageContent::ToolRequest(request) => (request.tool_call.as_ref().ok())
-                .map(|call| (request.id.as_str(), call.name.as_ref())),
+            MessageContent::ToolRequest(request) => {
+                let call = request.tool_call.as_ref().ok()?;
+                Some((request.id.as_str(), call.name.parse().ok()?))
+            }
             _ => None,
         })
         .collect();

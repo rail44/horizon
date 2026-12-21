@@ -20,7 +20,7 @@ use super::jobs::{GivenBack, Listing};
 use super::output::{BashOutput, BashTermination, Response};
 use super::process::{Collected, Process};
 use super::worktree::{self, GitDirs};
-use super::{Group, Reach, Working, decoded, not_a_tool, schema};
+use super::{Group, Reach, ToolName, Working, decoded, not_a_tool, schema};
 use crate::parts::{Call, Kind, ShowsCalls};
 
 /// The most characters of output a call shows.
@@ -569,9 +569,9 @@ enum ShellCall {
 impl ShellCall {
     /// `arguments` as the input of `name`, or the response that says why
     /// they are not.
-    fn parse(name: &str, arguments: Value) -> Result<Self, Response> {
+    fn parse(name: ToolName, arguments: Value) -> Result<Self, Response> {
         Ok(match name {
-            "bash" => {
+            ToolName::Bash => {
                 let bash: Bash = decoded(name, arguments)?;
                 if bash.command.trim().is_empty() {
                     return Err(super::output::error(
@@ -580,7 +580,7 @@ impl ShellCall {
                 }
                 Self::Bash(bash)
             }
-            "bash_stop" => Self::BashStop(decoded(name, arguments)?),
+            ToolName::BashStop => Self::BashStop(decoded(name, arguments)?),
             other => return Err(not_a_tool(other)),
         })
     }
@@ -596,7 +596,7 @@ impl Group for Shell {
             |name: &'static str, description: String, schema| Tool::new(name, description, schema);
         vec![
             tool(
-                "bash",
+                ToolName::Bash.as_str(),
                 "Run a shell command via `bash -c` in a fresh subprocess -- not a persistent \
              shell. Every call runs in the session's workspace root; a `cd` lasts for that \
              call only. To read or search files, prefer fs_read, fs_grep and fs_glob to cat, \
@@ -617,7 +617,7 @@ impl Group for Shell {
                 schema::<Bash>(),
             ),
             tool(
-                "bash_stop",
+                ToolName::BashStop.as_str(),
                 "Stop a background job `bash` started, by its id: its processes are asked to end, \
              then ended. You are not told of it again."
                     .to_string(),
@@ -628,14 +628,14 @@ impl Group for Shell {
 
     /// A session that writes nowhere runs `bash` in its sandbox, writing
     /// only its temporary directory, and starts no background job.
-    fn offered_writing_nowhere(&self, name: &str) -> bool {
-        name == "bash"
+    fn offered_writing_nowhere(&self, name: ToolName) -> bool {
+        name == ToolName::Bash
     }
 
     async fn run(
         &self,
         working: &Working,
-        name: &str,
+        name: ToolName,
         arguments: Value,
         cancel: &CancellationToken,
     ) -> Response {
@@ -654,7 +654,7 @@ impl Group for Shell {
         }
     }
 
-    fn reach(&self, working: &Working, name: &str, arguments: &Value) -> Option<Reach> {
+    fn reach(&self, working: &Working, name: ToolName, arguments: &Value) -> Option<Reach> {
         let mut reach = Reach::default();
         match ShellCall::parse(name, arguments.clone()).ok()? {
             ShellCall::Bash(input) => {
@@ -675,11 +675,12 @@ impl Group for Shell {
 
 impl ShowsCalls for Shell {
     fn call(&self, name: &str, input: &Value) -> Option<Call> {
+        let name = name.parse::<ToolName>().ok()?;
         let command = input
             .get("command")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        (name == "bash").then(|| {
+        (name == ToolName::Bash).then(|| {
             Call::of(
                 format!("Run {}", command.lines().next().unwrap_or_default()),
                 Kind::Execute,

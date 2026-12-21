@@ -9,7 +9,7 @@ use crate::approval::Mode;
 use crate::decision::Decisions;
 use crate::provider::Model;
 use crate::record::{Entry, fold};
-use crate::task::Task;
+use crate::task::{Role, Task};
 use crate::turn::tests::Answering;
 
 /// A session's record in `dir`, a task's child when `child`, with
@@ -19,7 +19,7 @@ fn record(dir: &Path, child: bool, options: &[(&str, Value)]) -> Record {
     if child {
         let task = Task {
             parent: "parent".to_string(),
-            role: "explore".to_string(),
+            role: Role::Explore,
         };
         record.append([Entry::from(task.state())]).unwrap();
     }

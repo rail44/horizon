@@ -253,7 +253,7 @@ async fn versions_restored_from_what_calls_answered_let_an_edit_go_without_a_rea
         .await
         .to_json();
     let fresh = Working::of(Place::for_test(dir.path()));
-    fs::restore_versions(&fresh, [("fs_read", &read)]);
+    fs::restore_versions(&fresh, [(ToolName::FsRead, &read)]);
     let edited = call(
         &fresh,
         "fs_edit",

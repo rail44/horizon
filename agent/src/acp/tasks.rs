@@ -32,16 +32,12 @@ use crate::configuration::Configuration;
 use crate::parts::Shown;
 use crate::provider::{self, effort_word};
 use crate::record::{Entry, Record, Section};
-use crate::task::{self, EXPLORE, GENERAL, Task};
+use crate::task::{self, Role, Task};
 use crate::titles;
 use crate::tools::jobs::{TASK_TAG, TaskEnding};
-use crate::tools::{HasPlace, output, schema};
+use crate::tools::{HasPlace, ToolName, output, schema};
 use crate::turn::Loaded;
 
-/// The name of the tool.
-pub(crate) const TOOL: &str = "task";
-/// The tool that stops a child.
-const STOP_TOOL: &str = "task_stop";
 /// The key of a `task` result that names the child it started.
 const STARTED: &str = "taskSessionId";
 
@@ -58,7 +54,8 @@ pub(crate) struct Input {
     /// `explore` (the default) reads and searches and writes nowhere;
     /// `general` has this session's tools.
     #[serde(default)]
-    role: Option<String>,
+    #[schemars(with = "Option<String>")]
+    role: Option<Role>,
 }
 
 /// `task_stop`'s input.
@@ -88,7 +85,7 @@ impl Tasks {
 fn definitions() -> Vec<Tool> {
     vec![
         Tool::new(
-            TOOL,
+            ToolName::Task.as_str(),
             format!(
                 "Start a task: a session of its own that works on `prompt` in the background \
                  and reports back. It starts with nothing but the prompt, so say everything it \
@@ -105,7 +102,7 @@ fn definitions() -> Vec<Tool> {
             schema::<Input>(),
         ),
         Tool::new(
-            STOP_TOOL,
+            ToolName::TaskStop.as_str(),
             "Stop a task `task` started, by its id. You are not told of it again.".to_string(),
             schema::<StopInput>(),
         ),
@@ -126,7 +123,8 @@ impl ToolProvider<Loaded> for Tasks {
         _emit: &Emitter,
     ) -> Result<CallToolResult, ErrorData> {
         let arguments = Value::Object(call.arguments.unwrap_or_default());
-        if call.name == STOP_TOOL {
+        let name = call.name.parse::<ToolName>().ok();
+        if name == Some(ToolName::TaskStop) {
             let input: StopInput = match serde_json::from_value(arguments) {
                 Ok(input) => input,
                 Err(error) => {
@@ -145,7 +143,7 @@ impl ToolProvider<Loaded> for Tasks {
             };
             return Ok(answer.into_result());
         }
-        if call.name != TOOL {
+        if name != Some(ToolName::Task) {
             return Ok(output::error(format!("no tool `{}`", call.name)).into_result());
         }
         let input: Input = match serde_json::from_value(arguments) {
@@ -154,16 +152,12 @@ impl ToolProvider<Loaded> for Tasks {
                 return Ok(output::error(format!("invalid task input: {error}")).into_result());
             }
         };
-        let role = input.role.clone().unwrap_or_else(|| EXPLORE.to_string());
-        if ![EXPLORE, GENERAL].contains(&role.as_str()) {
-            let message = format!("no role `{role}`: `explore` or `general`");
-            return Ok(output::error(message).into_result());
-        }
+        let role = input.role.unwrap_or(Role::Explore);
         let jobs = session.working().jobs().clone();
         let id = uuid::Uuid::new_v4().to_string();
         if let Err(why) = self
             .agent
-            .start_task(session, &id, &input, &role, &self.configuration)
+            .start_task(session, &id, &input, role, &self.configuration)
         {
             return Ok(output::error(why).into_result());
         }
@@ -214,7 +208,7 @@ impl Agent {
         parent: &Loaded,
         id: &str,
         input: &Input,
-        role: &str,
+        role: Role,
         configuration: &Configuration,
     ) -> Result<(), String> {
         let models = (configuration.models.as_ref()).map_err(|unreached| unreached.why.clone())?;
@@ -222,7 +216,7 @@ impl Agent {
         let cwd = parent.place().root().to_path_buf();
         let task = Task {
             parent: parent.id().to_string(),
-            role: role.to_string(),
+            role,
         };
         let record = Record::create(&self.dir, id, &cwd).map_err(|error| error.to_string())?;
         let mut sections = crate::turn::first_sections(&cwd);
@@ -284,7 +278,7 @@ impl Agent {
         };
         // A `general` child works with its parent's client tools.
         let handed = (task::of(&record))
-            .filter(|task| task.role == GENERAL)
+            .filter(|task| task.role == Role::General)
             .and_then(|_| self.held(parent))
             .and_then(|session| session.store.client_tools.clone());
         let session = self.hold_task(child, record, &header.cwd, handed, &configuration);
@@ -334,17 +328,17 @@ fn report(session: &Session) -> String {
 }
 
 /// What a child is told of its role, as its system prompt's last section.
-fn role_text(role: &str) -> String {
+fn role_text(role: Role) -> String {
     let common = "You are a task another agent session started for the prompt that follows. \
          Work on it alone: no person reads this conversation, and you cannot ask the session \
          that started you anything. Your final reply is all it receives, so make it the \
          complete report: what you found or did, where (paths and lines), and anything left \
          undone.";
     match role {
-        EXPLORE => format!(
+        Role::Explore => format!(
             "{common} You read, search and run sandboxed commands, and write nowhere: report \
              what you find rather than changing anything."
         ),
-        _ => common.to_string(),
+        Role::General => common.to_string(),
     }
 }
