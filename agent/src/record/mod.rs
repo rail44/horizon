@@ -23,7 +23,7 @@ pub(crate) use fold::{Folded, apply_sections, fold};
 /// The version of this record's shape.
 pub(crate) const VERSION: u32 = 1;
 /// The oi-kit release whose `Message` the entries hold.
-pub(crate) const OI_KIT: &str = "0.1.0-alpha.16";
+pub(crate) const OI_KIT: &str = "0.1.0-alpha.17";
 
 /// The first line of a session's file.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

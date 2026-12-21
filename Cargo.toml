@@ -42,9 +42,8 @@ members = [
 resolver = "3"
 # The DuckDB extensions are a sub-workspace (pinned to DuckDB's unstable C
 # API v2 and its own libduckdb-sys features; see duckdb-ext/README.md). The
-# agent runtime is one too: oi-kit pins an ACP schema the agent extension's
-# does not fit in one lockfile with (docs/agent-oikit-runtime-design.md);
-# `scripts/agent.sh` runs cargo over it.
+# agent runtime is one too: its own workspace and `Cargo.lock`, built by
+# `scripts/agent.sh` (docs/agent-oikit-runtime-design.md).
 # So is what draws the web extension's page, over a Blitz of its own.
 exclude = ["duckdb-ext", "agent", "plugins/web/engine"]
 

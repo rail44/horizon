@@ -205,7 +205,7 @@ impl Definition {
     /// for it when it names none, without asking it.
     pub(crate) fn models(&self) -> Vec<String> {
         match &self.how {
-            How::OpenAi => Vec::new(),
+            How::OpenAi => catalog_model_names("openai"),
             How::Declared(config) => {
                 let named: Vec<String> = config
                     .models
