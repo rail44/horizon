@@ -4,6 +4,8 @@
 
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
+
 /// One tool call: its ACP `toolCallId`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ToolCallIdentity {
@@ -201,7 +203,8 @@ impl ToolCall {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum PermissionDecision {
     Approved,
     Denied,

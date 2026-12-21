@@ -90,11 +90,8 @@ pub fn event_of(message: &str, own: &v2::SessionId) -> Option<AgentEvent> {
         }
         "horizon/permission-resolved" => {
             let occurrence_id = params.get("toolCallId")?.as_str()?.to_string();
-            let decision = match params.get("decision")?.as_str()? {
-                "approved" => PermissionDecision::Approved,
-                "denied" => PermissionDecision::Denied,
-                _ => PermissionDecision::Cancelled,
-            };
+            let decision: PermissionDecision =
+                serde_json::from_value(params.get("decision")?.clone()).ok()?;
             Some(AgentEvent::PermissionResolved {
                 identity: ToolCallIdentity { occurrence_id },
                 decision,
@@ -181,7 +178,7 @@ pub fn live(id: String) -> (AgentView, Showing) {
                 session.cancel_terminal(terminal)
             }
             Asked::StopBackground(Stoppable::Subagent(child)) => session.cancel_child(child),
-            Asked::SwitchModel => crate::picker::open(&picking, false),
+            Asked::SwitchModel => crate::picker::open(&picking, crate::picker::Start::Providers),
             // (It is started: nothing of before is opened in its place.)
             Asked::OpenPast => {}
         }

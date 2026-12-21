@@ -613,11 +613,11 @@ mod agent {
                     })
                     .description("Cancel the agent turn currently in flight."),
                     Command::new("switch-model", "Switch Model…", move || {
-                        crate::picker::open(&models, false)
+                        crate::picker::open(&models, crate::picker::Start::Providers)
                     })
                     .description("Switch the active agent session's provider and model."),
                     Command::new("switch-effort", "Switch Effort…", move || {
-                        crate::picker::open(&efforts, true)
+                        crate::picker::open(&efforts, crate::picker::Start::Effort)
                     })
                     .description("Switch how much the active agent session's model reasons."),
                     Command::new("session-options", "Session Options…", move || {

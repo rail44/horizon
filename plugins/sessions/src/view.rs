@@ -223,7 +223,7 @@ impl State {
 /// The badge a session's state is said by on its icon, where it is in one:
 /// in a color of the state's, turning while it is at work.
 fn badge(session: &Session) -> Option<Badge> {
-    let word = list::chip(session)?;
+    let chip = list::chip(session)?;
     let tone = match (session.activity.as_ref()).and_then(|activity| activity.attention) {
         Some(Attention::Failed) => Tone::Danger,
         Some(Attention::Unseen) => Tone::Accent,
@@ -232,7 +232,7 @@ fn badge(session: &Session) -> Option<Badge> {
     };
     Some(Badge {
         tone,
-        turning: word == "working",
+        turning: chip.turning,
     })
 }
 
@@ -281,7 +281,7 @@ fn row(state: State, this: Accessor<Row>, run: Run, within: El) -> El {
     // corner; under it its kind, the state's word and its words. At the
     // row's end its menu, and since when under it. A session no pane shows
     // has its title muted.
-    let word = move || this.with(|row| list::chip(&row.session).map(str::to_string));
+    let word = move || this.with(|row| list::chip(&row.session).map(|chip| chip.word.to_string()));
     let terminal = move || this.with(|row| row.session.kind == "terminal");
     let given = move || {
         this.with(|row| (row.session.activity.as_ref()).and_then(|activity| activity.icon.clone()))

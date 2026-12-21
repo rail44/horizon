@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use crate::chrome;
 use crate::model::{
-    DropHalf, LIST_KEYS, ListCommand, Row, drop_position_from_half, finished_summary,
+    DropHalf, Fold, LIST_KEYS, ListCommand, Row, drop_position_from_half, finished_summary,
     parse_new_task, sibling_move, status_text, tree_rows, visible_rows,
 };
 use horizon_board::{Item, Position};
@@ -223,7 +223,7 @@ impl BoardList {
             ListCommand::SelectPrevious => self.step(false),
             ListCommand::SelectTask(id) => self.set_chosen.set(Some(id)),
             ListCommand::Expand => {
-                if let Some(row) = self.selected_row().filter(|row| row.collapsed) {
+                if let Some(row) = self.selected_row().filter(|row| row.fold.is_closed()) {
                     self.set_collapsed.update(|collapsed| {
                         collapsed.remove(&row.item.id);
                     });
@@ -235,7 +235,7 @@ impl BoardList {
                 let Some(row) = self.selected_row() else {
                     return;
                 };
-                if row.has_children && !row.collapsed {
+                if row.fold == Fold::Open {
                     self.set_collapsed.update(|collapsed| {
                         collapsed.insert(row.item.id);
                     });
@@ -245,7 +245,8 @@ impl BoardList {
             }
             ListCommand::ToggleExpansion(id) => {
                 let parent = (self.rows).with_untracked(|rows| {
-                    rows.iter().any(|row| row.item.id == id && row.has_children)
+                    rows.iter()
+                        .any(|row| row.item.id == id && row.fold.has_children())
                 });
                 if parent {
                     self.set_collapsed.update(|collapsed| {
@@ -321,14 +322,14 @@ fn row(
 ) -> El {
     let (marked, above, below, kept) = (marks.clone(), marks.clone(), marks.clone(), marks.clone());
     let id = row.with_untracked(|row| row.item.id);
-    let has_children = move || row.with(|row| row.has_children);
+    let has_children = move || row.with(|row| row.fold.has_children());
     let disclosure = el("div")
         .class(styles::DISCLOSURE)
         .text(move || {
-            row.with(|row| match (row.has_children, row.collapsed) {
-                (false, _) => "",
-                (true, true) => "▸",
-                (true, false) => "▾",
+            row.with(|row| match row.fold {
+                Fold::Leaf => "",
+                Fold::Closed => "▸",
+                Fold::Open => "▾",
             })
             .to_string()
         })

@@ -12,7 +12,7 @@ use horizon_workspace::commands::core_commands;
 use horizon_workspace::types::{Attention, SessionActivity};
 use horizon_workspace::{PaneId, PluginPane, SessionId, SessionKind, Workspace, parse_session_id};
 
-use super::{Shell, Shown, Start, plugins};
+use super::{Reveal, Shell, Shown, Start, plugins};
 use crate::plugin::{Begins, Given, Plugin as _, SessionPlugin as _};
 use crate::preview::Target;
 use crate::terminal::plugin::TerminalPlugin;
@@ -241,7 +241,11 @@ impl Shell {
         if let Some(Some(target)) = plugins::previewed(&made) {
             return self.open_preview(target, split, activate);
         }
-        if self.shown_already(&made, activate, false, Shown::Remake) {
+        let reveal = match activate {
+            true => Reveal::WithKeys,
+            false => Reveal::Stay,
+        };
+        if self.shown_already(&made, reveal, Shown::Remake) {
             return Ok(EnvelopeBody::Ok { session_id: None });
         }
         self.opened(|model| match split {

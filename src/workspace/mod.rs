@@ -443,6 +443,19 @@ enum Shown {
     Keep,
 }
 
+/// What `shown_already` does with the pane it finds besides what `Shown`
+/// says of its view: leaves it where it is, or reveals it with the keys,
+/// out of workspace mode where it is on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reveal {
+    /// Leave it where it is, without the keys.
+    Stay,
+    /// Reveal it with the keys.
+    WithKeys,
+    /// Reveal it with the keys, out of workspace mode.
+    OutOfWorkspaceMode,
+}
+
 /// Where a new pane goes: a new tab, or beside what the cursor is on.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Placement {
@@ -1299,14 +1312,12 @@ impl Shell {
 
     /// The pane that shows `plugin` already, anywhere in the workspace, if
     /// there is one: `what` makes its view again or leaves it as it is,
-    /// and, when `activate`, it is revealed with the keys -- out of
-    /// workspace mode when `leaving_workspace_mode`. `true` when there was
-    /// one.
+    /// and `reveal` says whether it is revealed with the keys. `true` when
+    /// there was one.
     fn shown_already(
         &self,
         plugin: &horizon_workspace::PluginPane,
-        activate: bool,
-        leaving_workspace_mode: bool,
+        reveal: Reveal,
         what: Shown,
     ) -> bool {
         let found = self.model.with_untracked(|model| {
@@ -1321,9 +1332,9 @@ impl Shell {
         if what == Shown::Remake {
             self.remake_pane(pane);
         }
-        if activate {
+        if reveal != Reveal::Stay {
             self.change(|model| {
-                if leaving_workspace_mode {
+                if reveal == Reveal::OutOfWorkspaceMode {
                     model.exit_workspace_mode();
                 }
                 _ = model.reveal_pane(pane);
@@ -1336,7 +1347,7 @@ impl Shell {
     /// that shows it already: revealed with the keys, out of workspace
     /// mode, leaving its view as it is.
     pub fn create_plugin(&self, plugin: horizon_workspace::PluginPane, placement: Placement) {
-        if self.shown_already(&plugin, true, true, Shown::Keep) {
+        if self.shown_already(&plugin, Reveal::OutOfWorkspaceMode, Shown::Keep) {
             return;
         }
         self.change(|model| {

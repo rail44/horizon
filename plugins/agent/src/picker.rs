@@ -17,6 +17,14 @@ mod styles {
     "}
 }
 
+/// Which step the picker opens at: its groups, or the session's effort
+/// where it has one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Start {
+    Providers,
+    Effort,
+}
+
 /// Which list the picker shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Stage {
@@ -103,15 +111,15 @@ fn rows(
     }
 }
 
-/// Opens the picker over the session the pane shows (`showing`); at its
-/// effort step when `at_effort` and the session has one.
-pub fn open(showing: &Showing, at_effort: bool) {
+/// Opens the picker over the session the pane shows (`showing`), at the
+/// step `start` asks for: its effort step, when the session has one.
+pub fn open(showing: &Showing, start: Start) {
     let (choices, set) = (showing.choices, showing.set.clone());
     let has_effort = choices.with_untracked(|(_, effort)| effort.is_some());
     stages(
         styles::MODEL_PICKER,
-        match (at_effort, has_effort) {
-            (true, true) => Stage::Effort,
+        match (start, has_effort) {
+            (Start::Effort, true) => Stage::Effort,
             _ => Stage::Providers,
         },
         "choose",

@@ -150,6 +150,29 @@ pub const LIST_KEYS: &[Keyed<ListCommand>] = &[
 // The tree order
 // ---------------------------------------------------------------------------
 
+/// Whether a task has children, and whether they are shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fold {
+    /// The task has no children to disclose.
+    Leaf,
+    /// The task has children and they are shown.
+    Open,
+    /// The task has children and they are hidden.
+    Closed,
+}
+
+impl Fold {
+    /// Whether the task has children to disclose.
+    pub fn has_children(self) -> bool {
+        !matches!(self, Self::Leaf)
+    }
+
+    /// Whether the task's children are hidden.
+    pub fn is_closed(self) -> bool {
+        matches!(self, Self::Closed)
+    }
+}
+
 /// One list row: the task plus everything the row draws.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
@@ -160,10 +183,8 @@ pub struct Row {
     pub unread: usize,
     /// The same, counted over this task and everything under it.
     pub subtree_unread: usize,
-    /// Whether the task has children to disclose.
-    pub has_children: bool,
-    /// Whether those children are hidden right now.
-    pub collapsed: bool,
+    /// Whether the task has children, and whether they are shown.
+    pub fold: Fold,
     /// Whether a collapsed task above it hides this row.
     pub hidden: bool,
     /// Closed, or carrying the status the board uses for finished work.
@@ -260,17 +281,19 @@ pub fn tree_rows(
                     collapse_depth = None;
                 }
                 let hidden = collapse_depth.is_some();
-                let has_children = children.contains_key(&item.id);
-                let is_collapsed = has_children && collapsed.contains(&item.id);
-                if !hidden && is_collapsed {
+                let fold = match children.contains_key(&item.id) {
+                    false => Fold::Leaf,
+                    true if collapsed.contains(&item.id) => Fold::Closed,
+                    true => Fold::Open,
+                };
+                if !hidden && fold.is_closed() {
                     collapse_depth = Some(*depth);
                 }
                 rows.push(Row {
                     depth: *depth,
                     unread: own.get(&item.id).copied().unwrap_or(0),
                     subtree_unread: subtree_unread(item.id, &children, &own, &mut HashSet::new()),
-                    has_children,
-                    collapsed: is_collapsed,
+                    fold,
                     hidden,
                     finished: is_finished(item),
                     in_finished_band: *band,

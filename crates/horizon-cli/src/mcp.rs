@@ -151,11 +151,11 @@ impl ServerHandler for WikiServer {
             horizon_wiki::agent::tool_definitions()
                 .into_iter()
                 .map(|tool| {
+                    let read_only = tool.read_only;
                     let mut output = object(tool.output_schema);
                     output
                         .entry("title")
                         .or_insert_with(|| Value::String(tool.output_type.to_string()));
-                    let read_only = matches!(tool.id, "wiki_list" | "wiki_read");
                     Tool::new(
                         tool.id,
                         tool.description,

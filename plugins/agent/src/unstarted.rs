@@ -226,7 +226,7 @@ pub fn view(was: String, directory: String, project: String, fresh: bool) -> (Ag
             horizon_ui::guest::spawn(unstarted.clone().start(text, carried(attached, &directory)));
         }
         Asked::ListFiles => list_files(was.clone(), from.clone(), set_files),
-        Asked::SwitchModel => crate::picker::open(&picking, false),
+        Asked::SwitchModel => crate::picker::open(&picking, crate::picker::Start::Providers),
         Asked::OpenPast => {
             let unstarted = unstarted.clone();
             let Some(agent) = unstarted.agent.borrow().clone() else {

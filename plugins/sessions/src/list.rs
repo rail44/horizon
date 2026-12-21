@@ -57,19 +57,28 @@ pub fn waits(session: &Session) -> bool {
     (session.activity.as_ref()).is_some_and(|activity| activity.attention.is_some())
 }
 
-/// The word a row's chip says, for a state that has one.
-pub fn chip(session: &Session) -> Option<&'static str> {
+/// A row's chip: the word it says, and whether it turns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Chip {
+    pub word: &'static str,
+    /// Whether the badge turns: the session is at work.
+    pub turning: bool,
+}
+
+/// The chip a row shows, for a state that has one.
+pub fn chip(session: &Session) -> Option<Chip> {
     let activity = session.activity.as_ref()?;
-    Some(match activity.attention {
-        Some(Attention::Approval) => "approval",
-        Some(Attention::Input) => "input",
-        Some(Attention::Login) => "login",
-        Some(Attention::Blocked) => "blocked",
-        Some(Attention::Failed) => "failed",
-        Some(Attention::Unseen) => "unseen",
-        None if activity.working => "working",
+    let (word, turning) = match activity.attention {
+        Some(Attention::Approval) => ("approval", false),
+        Some(Attention::Input) => ("input", false),
+        Some(Attention::Login) => ("login", false),
+        Some(Attention::Blocked) => ("blocked", false),
+        Some(Attention::Failed) => ("failed", false),
+        Some(Attention::Unseen) => ("unseen", false),
+        None if activity.working => ("working", true),
         None => return None,
-    })
+    };
+    Some(Chip { word, turning })
 }
 
 /// What a session is, in a word: its program's name or its kind.
@@ -88,7 +97,7 @@ fn found(session: &Session, query: &[String]) -> bool {
         Some(kind(session)),
         Some(session.kind.as_str()),
         activity.map(|activity| activity.state.as_str()),
-        chip(session),
+        chip(session).map(|chip| chip.word),
         activity.and_then(|activity| activity.detail.as_deref()),
         session
             .project

@@ -829,14 +829,9 @@ impl Session {
     }
 
     fn resolved(&self, identity: &str, decision: PermissionDecision) {
-        let said = match decision {
-            PermissionDecision::Approved => "approved",
-            PermissionDecision::Denied => "denied",
-            PermissionDecision::Cancelled => "cancelled",
-        };
         let message = json!({
             "method": "horizon/permission-resolved",
-            "params": { "toolCallId": identity, "decision": said },
+            "params": { "toolCallId": identity, "decision": decision },
         });
         let identity = ToolCallIdentity {
             occurrence_id: identity.to_string(),

@@ -61,6 +61,8 @@ pub struct ToolDefinition {
     /// The result type's schema: draft 2020-12, subschemas inlined, each
     /// field carrying its doc comment as its description.
     pub output_schema: Value,
+    /// Whether the tool only reads.
+    pub read_only: bool,
 }
 
 /// `wiki_list`'s result.
@@ -122,13 +124,16 @@ fn output_schema<T: JsonSchema>() -> Value {
 
 /// The page tools.
 pub fn tool_definitions() -> Vec<ToolDefinition> {
-    let tool = |id, title, description, input_schema, output_type, output_schema| ToolDefinition {
-        id,
-        title,
-        description,
-        input_schema,
-        output_type,
-        output_schema,
+    let tool = |id, title, description, input_schema, output_type, output_schema, read_only| {
+        ToolDefinition {
+            id,
+            title,
+            description,
+            input_schema,
+            output_type,
+            output_schema,
+            read_only,
+        }
     };
     vec![
         tool(
@@ -138,6 +143,7 @@ pub fn tool_definitions() -> Vec<ToolDefinition> {
             json!({"type": "object", "properties": {}, "additionalProperties": false}),
             "WikiPages",
             output_schema::<WikiPages>(),
+            true,
         ),
         tool(
             "wiki_read",
@@ -152,6 +158,7 @@ pub fn tool_definitions() -> Vec<ToolDefinition> {
             }),
             "WikiPageText",
             output_schema::<WikiPageText>(),
+            true,
         ),
         tool(
             "wiki_write",
@@ -170,6 +177,7 @@ pub fn tool_definitions() -> Vec<ToolDefinition> {
             }),
             "WikiPageWritten",
             output_schema::<WikiPageWritten>(),
+            false,
         ),
         tool(
             "wiki_edit",
@@ -196,6 +204,7 @@ pub fn tool_definitions() -> Vec<ToolDefinition> {
             }),
             "WikiPageEdited",
             output_schema::<WikiPageEdited>(),
+            false,
         ),
     ]
 }
