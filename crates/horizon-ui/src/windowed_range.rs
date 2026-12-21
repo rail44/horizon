@@ -159,7 +159,9 @@ impl<K: Eq + Hash + Clone> Range<K> {
     }
 
     /// The blanks' heights for the range built: those of the items they
-    /// stand for.
+    /// stand for, in whole pixels. (A layout rounds a blank's height: one
+    /// given a fraction would be laid out short of it or past it, and as
+    /// the guess changed, what is in view would move by the difference.)
     pub fn blanks(&mut self) -> (f64, f64) {
         let guess = self.guess();
         let (start, end) = self.range;
@@ -168,7 +170,7 @@ impl<K: Eq + Hash + Clone> Range<K> {
                 .map(|position| self.height(position, guess))
                 .sum()
         };
-        (sum(0, start), sum(end, self.order.len()))
+        (sum(0, start).round(), sum(end, self.order.len()).round())
     }
 
     /// The range to build with the box scrolled to `at`, `view_height`
@@ -270,6 +272,17 @@ mod tests {
         // Seen short of the end worked out from the heights, as a box
         // with padding is: the range is of where it was seen.
         assert_eq!(range.relisted(5000., VIEW), range.wanted(5000., VIEW));
+    }
+
+    #[test]
+    fn the_blanks_are_whole_pixels() {
+        let mut range = Range::new(false);
+        range.listed(keys(60), None);
+        range.record(&[Some(45.33), Some(66.), Some(44.5)]);
+        range.set_range((20, 30));
+        let (above, below) = range.blanks();
+        assert_eq!((above, below), (above.round(), below.round()));
+        assert!(above > 0. && below > 0.);
     }
 
     #[test]
