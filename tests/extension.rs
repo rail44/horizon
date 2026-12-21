@@ -885,6 +885,29 @@ fn listed(answer: &EnvelopeBody) -> Vec<(String, String, PathBuf)> {
         .collect()
 }
 
+/// Every extension the shell comes with (`OWN`) is built by
+/// `scripts/extensions.sh`, so adding one to `OWN` without adding its
+/// package there is caught here.
+#[test]
+fn scripts_extensions_builds_every_extension_the_shell_comes_with() {
+    let script = std::fs::read_to_string(support::package_dir().join("scripts/extensions.sh"))
+        .expect("scripts/extensions.sh");
+    let words: Vec<&str> = (script.lines())
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .flat_map(|line| line.split_whitespace())
+        .collect();
+    let built: Vec<&str> = (words.iter().zip(words.iter().skip(1)))
+        .filter(|(word, _)| **word == "-p")
+        .map(|(_, package)| package.trim_end_matches('\\'))
+        .collect();
+    for (file, package) in horizon::extension::OWN {
+        assert!(
+            built.contains(&package),
+            "{package} ({file}) is not in scripts/extensions.sh: {built:?}"
+        );
+    }
+}
+
 /// The shell, with a configuration that, read again, names the fixture
 /// (which says when it has been read), and a build of the Markdown view
 /// that is not the shell's own, titled apart from it: the shell and that
@@ -896,7 +919,11 @@ fn with_a_markdown_of_another_build() -> (Opened, PathBuf) {
     let named = fixture().to_string_lossy().into_owned();
     let extensions = own();
     assert_eq!(extensions.first(), Some(&component()));
-    assert_eq!(extensions.len(), 10, "{extensions:?}");
+    assert_eq!(
+        extensions.len(),
+        horizon::extension::OWN.len(),
+        "{extensions:?}"
+    );
     let mut opened = open_with(Opening {
         extensions,
         reload: Some(Box::new(move || {
@@ -950,7 +977,7 @@ fn an_extension_used_from_a_file_is_in_place_of_the_one_of_its_name() {
         Some(("temporary".to_string(), tried))
     );
     assert!(opened.in_chooser("Notebook") && !opened.in_chooser("Markdown"));
-    assert_eq!(opened.extensions().len(), 10);
+    assert_eq!(opened.extensions().len(), horizon::extension::OWN.len());
 }
 
 /// A file that is no extension is refused, and nothing changes.

@@ -1271,7 +1271,7 @@ fn root_of(loaded: &Rc<Loaded>, within: &str, given: Vec<Val>) -> Option<u64> {
 
 /// The components of the extensions that come with the shell, by their
 /// files' names and the packages they are built from.
-const OWN: [(&str, &str); 10] = [
+pub const OWN: [(&str, &str); 10] = [
     ("horizon_markdown_plugin.wasm", "horizon-markdown-plugin"),
     (
         "horizon_theme_settings_plugin.wasm",
