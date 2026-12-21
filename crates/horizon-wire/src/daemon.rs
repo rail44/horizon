@@ -227,15 +227,23 @@ where
 
     // `serve` ends when the client (and every clone of it) is gone --
     // dropped by the UI, or severed with the connection. Racing the mux
-    // task covers the pathological case where the mux dies without the
-    // serve loop noticing.
+    // task covers the case where the mux dies without the serve loop
+    // noticing; its own result says why the connection ended, which the
+    // serve loop's alone cannot.
     tokio::select! {
         served = server.serve() => {
             if let Err(error) = served {
                 eprintln!("{daemon_name}: hub serve error: {error}");
             }
         }
-        _ = &mut conn_task => {}
+        result = &mut conn_task => {
+            match result {
+                // A graceful end: everything on both sides was dropped.
+                Ok(Ok(())) => (),
+                Ok(Err(error)) => eprintln!("{daemon_name}: connection ended: {error}"),
+                Err(error) => eprintln!("{daemon_name}: connection task failed: {error}"),
+            }
+        }
     }
 
     on_disconnect();

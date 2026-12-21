@@ -144,48 +144,38 @@ impl TerminaldHandle {
         session_id: Uuid,
         spec: TerminalSpawnSpec,
     ) -> TerminalSessionHandle {
-        let (handle, commands) = self.register_terminal(session_id);
+        let handle = self.register_terminal(session_id);
         let _ = self.ops.send(terminal::Op::CreateTerminal {
             route: handle.route,
             spec: Box::new(spec),
-            commands,
         });
         handle
     }
 
-    /// Registers a terminal session's channels. The bridge's sending half
-    /// is also registered with [`TerminalRoutes`] so a
-    /// broadcast ([`Self::broadcast_terminal_color_scheme`]) can inject
-    /// commands without a pane's handle.
-    fn register_terminal(
-        &self,
-        session_id: Uuid,
-    ) -> (
-        TerminalSessionHandle,
-        tokio::sync::mpsc::UnboundedReceiver<TerminalCommand>,
-    ) {
+    /// Registers a terminal session's channels: the pane-facing pair, and
+    /// the forwarding thread that carries the pane's commands into
+    /// whichever attachment the runtime wires to the route's command tap.
+    fn register_terminal(&self, session_id: Uuid) -> TerminalSessionHandle {
         let (command_tx, command_rx) = unbounded::<TerminalCommand>();
         let (event_tx, event_rx) = unbounded::<TerminalUpdate>();
-        let (bridge_tx, bridge_rx) = tokio::sync::mpsc::unbounded_channel();
-        let route = (self.routes).register_terminal(session_id, event_tx, bridge_tx.clone());
+        let tap = routing::CommandTap::new();
+        let route = (self.routes).register_terminal(session_id, event_tx, tap.clone());
 
         std::thread::spawn(move || {
+            // Commands that arrive while no attachment holds the tap's
+            // receiving half are dropped; the thread lives until the pane
+            // lets go of its own sending half.
             while let Ok(command) = command_rx.recv() {
-                if bridge_tx.send(command).is_err() {
-                    break;
-                }
+                let _ = tap.send(command);
             }
         });
 
-        (
-            TerminalSessionHandle {
-                commands: command_tx,
-                events: event_rx,
-                route,
-                routes: self.routes.clone(),
-            },
-            bridge_rx,
-        )
+        TerminalSessionHandle {
+            commands: command_tx,
+            events: event_rx,
+            route,
+            routes: self.routes.clone(),
+        }
     }
 
     /// Re-pushes a live theme apply's color scheme
@@ -217,13 +207,12 @@ impl TerminaldHandle {
     pub fn attach_terminals(&self, session_ids: Vec<Uuid>) -> Vec<(Uuid, TerminalSessionHandle)> {
         let mut pending = Vec::with_capacity(session_ids.len());
         for session_id in session_ids {
-            let (handle, commands) = self.register_terminal(session_id);
+            let handle = self.register_terminal(session_id);
             let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
             let sent = self
                 .ops
                 .send(terminal::Op::AttachTerminal {
                     route: handle.route,
-                    commands,
                     reply: reply_tx,
                 })
                 .is_ok();

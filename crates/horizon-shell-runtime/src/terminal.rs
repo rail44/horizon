@@ -4,7 +4,10 @@
 //! Stale-daemon recovery uses version-stable remoc calls and tries handover
 //! before draining: a drain kills every PTY and the processes it hosts.
 //! Schema negotiation does not cover transport framing or codec changes;
-//! [`establish`] probes the connection after `hello`.
+//! [`establish`] probes the connection after `hello`. A connection that
+//! ends after establishment is reconnected and its sessions re-attached,
+//! unless the shell ended it on purpose (`drain`, or a `hand_over` that
+//! replaced the image) and is about to replace this runtime with a fresh one.
 
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
@@ -59,11 +62,9 @@ pub(super) enum Op {
     CreateTerminal {
         route: RouteKey<Uuid>,
         spec: Box<TerminalSpawnSpec>,
-        commands: UnboundedReceiver<TerminalCommand>,
     },
     AttachTerminal {
         route: RouteKey<Uuid>,
-        commands: UnboundedReceiver<TerminalCommand>,
         /// `true` exactly when the daemon reported a successful attach.
         reply: crossbeam_channel::Sender<bool>,
     },
@@ -114,6 +115,10 @@ pub(super) fn spawn(
             let mut recovery = Recovery::None;
             let mut backoff = Backoff::new();
             let mut consecutive_silences: u32 = 0;
+            // Set after a connection under established terminals ended
+            // without the shell asking for it: the next connection
+            // re-attaches the sessions the routes still hold.
+            let mut reattach = false;
             loop {
                 let stream = tokio::select! {
                     result = connect_or_spawn_terminald_retrying(
@@ -130,7 +135,10 @@ pub(super) fn spawn(
                     _ = control.cancelled() => break,
                 };
 
-                match run_stream(stream, &mut ops, routes.clone(), control.clone()).await {
+                let outcome =
+                    run_stream(stream, &mut ops, routes.clone(), control.clone(), reattach).await;
+                reattach = false;
+                match outcome {
                     StreamEnd::PreHelloTransport { message } => {
                         consecutive_silences = 0;
                         eprintln!("horizon-terminald hello transport failed, retrying: {message}");
@@ -190,10 +198,37 @@ pub(super) fn spawn(
                             break;
                         }
                     }
-                    StreamEnd::Fatal(error) | StreamEnd::EstablishedFailure(error) => {
+                    StreamEnd::Fatal(error) => {
                         eprintln!("horizon-terminald connection stopped: {error}");
                         routes.connection_failed(error);
                         break;
+                    }
+                    StreamEnd::EstablishedFailure(message) => {
+                        if control.is_superseded() {
+                            // The shell ended this connection as part of
+                            // replacing this runtime; the new one it starts
+                            // takes over from here.
+                            eprintln!("horizon-terminald connection stopped: {message}");
+                            routes.connection_failed(message);
+                            break;
+                        }
+                        consecutive_silences = 0;
+                        eprintln!(
+                            "horizon-terminald connection stopped: {message}; \
+                             reconnecting"
+                        );
+                        routes.connection_lost(message);
+                        reattach = true;
+                        tokio::select! {
+                            _ = tokio::time::sleep(backoff.next_delay()) => {}
+                            _ = control.cancelled() => {
+                                routes.connection_failed(
+                                    "terminald runtime stopped".to_string(),
+                                );
+                                break;
+                            }
+                        }
+                        continue;
                     }
                     StreamEnd::Cancelled => {
                         routes.connection_failed("terminald runtime stopped".to_string());
@@ -292,11 +327,11 @@ pub(super) fn spawn_test_stream<S>(
             &mut ops,
             routes.clone(),
             control.clone(),
+            false,
         ));
         match end {
-            StreamEnd::Fatal(error) | StreamEnd::EstablishedFailure(error) => {
-                routes.connection_failed(error)
-            }
+            StreamEnd::Fatal(error) => routes.connection_failed(error),
+            StreamEnd::EstablishedFailure(message) => routes.connection_failed(message),
             // Recovery needs a real socket to drain and a daemon to
             // respawn; a test stream has neither, so these surface as
             // terminal failures instead.
@@ -325,6 +360,7 @@ async fn run_stream<S>(
     ops: &mut UnboundedReceiver<Op>,
     routes: Arc<TerminalRoutes>,
     control: Arc<RuntimeControl>,
+    reattach: bool,
 ) -> StreamEnd
 where
     S: AsyncRead + AsyncWrite + Send + Sync + Unpin + 'static,
@@ -333,7 +369,7 @@ where
         result = establish(stream, control.timeouts().establish) => result,
         _ = control.cancelled() => return StreamEnd::Cancelled,
     };
-    let (hub, conn_task, hands_over) = match established {
+    let (hub, mut conn_task, hands_over) = match established {
         Ok(established) => established,
         Err(error) => return error,
     };
@@ -345,25 +381,92 @@ where
         hands_over,
     };
 
+    // The panes of a connection that follows a drop stayed put: each one
+    // is attached again here, asking the daemon for its terminal's state
+    // because nobody re-shows those panes for them.
+    if reattach {
+        reattach_sessions(&live);
+    }
     let mut closed = hub.closed();
     let end = loop {
         tokio::select! {
+            biased;
             _ = control.cancelled() => break StreamEnd::Cancelled,
+            // The mux task's own report of why the connection ended,
+            // when it has one: closed streams, resets, timeouts, protocol
+            // errors.
+            result = &mut conn_task => {
+                break StreamEnd::EstablishedFailure(established_loss(result));
+            }
+            // The request channel alone can close first, leaving the
+            // mux to say why a moment later — or never, if the peer
+            // keeps the socket half-open.
             _ = &mut closed => {
-                break StreamEnd::EstablishedFailure(
-                    "established terminald disconnected".to_string(),
-                );
+                let why = match tokio::time::timeout(Duration::from_millis(50), &mut conn_task)
+                    .await
+                {
+                    Ok(result) => established_loss(result),
+                    Err(_) => "established terminald disconnected".to_string(),
+                };
+                break StreamEnd::EstablishedFailure(why);
             }
             op = ops.recv() => {
                 let Some(op) = op else {
                     break StreamEnd::Dropped;
                 };
-                handle_op(op, &live, control.timeouts().establish);
+                handle_op(op, &live, &control);
             }
         }
     };
     conn_task.abort();
     end
+}
+
+/// What ended an established connection: the chmux task's own report of
+/// why, when it has one.
+fn established_loss(
+    result: Result<
+        Result<(), remoc::chmux::ChMuxError<std::io::Error, std::io::Error>>,
+        tokio::task::JoinError,
+    >,
+) -> String {
+    match result {
+        Ok(Ok(())) => "established terminald disconnected".to_string(),
+        Ok(Err(error)) => format!("established terminald disconnected: {error}"),
+        Err(error) => format!("established terminald disconnected: {error}"),
+    }
+}
+
+/// Attaches every session the routes hold on a connection that follows a
+/// drop. A session the daemon no longer has reports `Exited` to its pane,
+/// which the workspace reads as an ended session; any other failure reaches
+/// the pane as an error and is retried on the next connection.
+fn reattach_sessions(live: &Live) {
+    for route in live.routes.attached_routes() {
+        let hub = live.hub.clone();
+        let routes = live.routes.clone();
+        tokio::spawn(async move {
+            match tokio::time::timeout(OP_TIMEOUT, hub.attach_terminal(route.session_id())).await {
+                Ok(Ok(attachment)) => {
+                    let Some(commands) = routes.retake(route) else {
+                        return;
+                    };
+                    routes.mark_attached(route);
+                    run_terminal_attachment(routes, route, attachment, commands, true).await;
+                }
+                Ok(Err(HubError::TerminalNotFound)) => {
+                    routes.route_terminal_update(route, TerminalUpdate::Exited);
+                }
+                Ok(Err(error)) => {
+                    routes.terminal_failed(route, format!("attach_terminal failed: {error}"));
+                }
+                Err(_elapsed) => routes.terminal_failed(
+                    route,
+                    format!("attach_terminal did not answer within {OP_TIMEOUT:?}"),
+                ),
+            }
+        });
+    }
 }
 
 /// The client, its connection, and whether the daemon hands over.
@@ -448,13 +551,10 @@ where
 /// independent and a slow one — a PTY spawn — must not stall command
 /// forwarding for other sessions), holding clones of the hub client and
 /// routes.
-fn handle_op(op: Op, live: &Live, establish: Duration) {
+fn handle_op(op: Op, live: &Live, control: &Arc<RuntimeControl>) {
+    let establish = control.timeouts().establish;
     match op {
-        Op::CreateTerminal {
-            route,
-            spec,
-            commands,
-        } => {
+        Op::CreateTerminal { route, spec } => {
             let hub = live.hub.clone();
             let routes = live.routes.clone();
             tokio::spawn(async move {
@@ -466,7 +566,11 @@ fn handle_op(op: Op, live: &Live, establish: Duration) {
                 .await
                 {
                     Ok(attachment) => {
-                        run_terminal_attachment(routes, route, attachment, commands).await
+                        let Some(commands) = routes.retake(route) else {
+                            return;
+                        };
+                        routes.mark_attached(route);
+                        run_terminal_attachment(routes, route, attachment, commands, false).await;
                     }
                     // What the JSONL wire delivered as a
                     // `TerminalUpdate::Error` on the update stream.
@@ -474,11 +578,7 @@ fn handle_op(op: Op, live: &Live, establish: Duration) {
                 }
             });
         }
-        Op::AttachTerminal {
-            route,
-            commands,
-            reply,
-        } => {
+        Op::AttachTerminal { route, reply } => {
             let hub = live.hub.clone();
             let routes = live.routes.clone();
             tokio::spawn(async move {
@@ -490,8 +590,13 @@ fn handle_op(op: Op, live: &Live, establish: Duration) {
                 .await
                 {
                     Ok(attachment) => {
+                        let Some(commands) = routes.retake(route) else {
+                            let _ = reply.send(false);
+                            return;
+                        };
+                        routes.mark_attached(route);
                         let _ = reply.send(true);
-                        run_terminal_attachment(routes, route, attachment, commands).await;
+                        run_terminal_attachment(routes, route, attachment, commands, false).await;
                     }
                     Err(_error) => {
                         let _ = reply.send(false);
@@ -507,6 +612,9 @@ fn handle_op(op: Op, live: &Live, establish: Duration) {
             });
         }
         Op::Drain => {
+            // The shell replaces this runtime once the daemon is gone;
+            // the reconnect that would otherwise follow is its to do.
+            control.mark_superseded();
             let hub = live.hub.clone();
             tokio::spawn(async move {
                 // The daemon exits inside this call, so the reply usually
@@ -521,15 +629,24 @@ fn handle_op(op: Op, live: &Live, establish: Duration) {
                 return;
             }
             let hub = live.hub.clone();
+            let control = control.clone();
             tokio::spawn(async move {
+                control.mark_superseded();
                 let handed = match tokio::time::timeout(HAND_OVER_TIMEOUT, hub.hand_over()).await {
-                    Ok(Ok(refused)) => HandOver::Refused(refused.reason),
+                    Ok(Ok(refused)) => {
+                        // The daemon kept its terminals and its connection.
+                        control.clear_superseded();
+                        HandOver::Refused(refused.reason)
+                    }
                     // The image is replaced inside the call, and the
                     // connection closes with it.
                     Ok(Err(_)) => HandOver::Done,
-                    Err(_) => HandOver::Refused(format!(
-                        "horizon-terminald did not hand over within {HAND_OVER_TIMEOUT:?}"
-                    )),
+                    Err(_) => {
+                        control.clear_superseded();
+                        HandOver::Refused(format!(
+                            "horizon-terminald did not hand over within {HAND_OVER_TIMEOUT:?}"
+                        ))
+                    }
                 };
                 let _ = reply.send(handed);
             });
@@ -538,12 +655,15 @@ fn handle_op(op: Op, live: &Live, establish: Duration) {
 }
 
 /// One live terminal attachment: forwards handle commands to the daemon,
-/// and its events to the pane, until either side goes away.
+/// and its events to the pane, until either side goes away. `resync` asks
+/// the daemon for the terminal's state first — the pane of an attachment
+/// that follows a reconnection kept its view, so nothing re-shows it to ask.
 async fn run_terminal_attachment(
     routes: Arc<TerminalRoutes>,
     route: RouteKey<Uuid>,
     attachment: TerminalAttachment,
     mut commands: UnboundedReceiver<TerminalCommand>,
+    resync: bool,
 ) {
     let TerminalAttachment {
         mut events,
@@ -551,6 +671,10 @@ async fn run_terminal_attachment(
     } = attachment;
     let mut event_skips = DecodeSkipLog::new("terminal events");
     let mut command_skips = DecodeSkipLog::new("terminal commands");
+
+    if resync {
+        let _ = remote_commands.send(TerminalCommand::WantState).await;
+    }
 
     loop {
         tokio::select! {

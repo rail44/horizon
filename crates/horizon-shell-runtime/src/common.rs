@@ -72,6 +72,11 @@ pub(super) struct RuntimeControl {
     timeouts: Timeouts,
     cancelled: AtomicBool,
     established: AtomicBool,
+    /// Set while a deliberate teardown is under way — `drain`, or a
+    /// `hand_over` that replaced the image: the connection ending is that
+    /// teardown, so the client stops instead of reconnecting to what the
+    /// shell is about to replace this runtime with.
+    superseded: AtomicBool,
     notify: Notify,
     stopped: (Mutex<bool>, Condvar),
 }
@@ -82,6 +87,7 @@ impl RuntimeControl {
             timeouts,
             cancelled: AtomicBool::new(false),
             established: AtomicBool::new(false),
+            superseded: AtomicBool::new(false),
             notify: Notify::new(),
             stopped: (Mutex::new(false), Condvar::new()),
         }
@@ -118,6 +124,18 @@ impl RuntimeControl {
 
     pub(super) fn mark_established(&self) {
         self.established.store(true, Ordering::Release);
+    }
+
+    pub(super) fn mark_superseded(&self) {
+        self.superseded.store(true, Ordering::Release);
+    }
+
+    pub(super) fn clear_superseded(&self) {
+        self.superseded.store(false, Ordering::Release);
+    }
+
+    pub(super) fn is_superseded(&self) -> bool {
+        self.superseded.load(Ordering::Acquire)
     }
 
     pub(super) fn mark_stopped(&self) {

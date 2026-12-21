@@ -80,9 +80,10 @@ pub const COMMAND_MAX_ITEM_BYTES: usize = 1024 * 1024;
 /// consequence is deliberately blunt: the daemon drops the oversized
 /// request per-item, the call fails when its reply channel closes, and —
 /// because rch latches the remote-send error onto the transported
-/// request channel — the connection then tears down (measured; pinned by
-/// `an_oversized_rtc_request_fails_the_op_and_stops_the_runtime`). Bulk
-/// data has its own channels with their own caps.
+/// request channel — the connection then tears down and the client
+/// reconnects (measured; pinned by
+/// `an_oversized_rtc_request_fails_the_op_and_the_runtime_makes_a_new_connection`).
+/// Bulk data has its own channels with their own caps.
 pub const RTC_MAX_REQUEST_BYTES: usize = 64 * 1024;
 
 /// One rtc reply (hello replies, attachments, `list_*` vectors). Sized to hold

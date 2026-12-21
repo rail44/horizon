@@ -73,3 +73,25 @@ The shell records the value in the workspace model's per-session
 the slot agent sessions fill with their resolved root, so agent spawns from a
 terminal, "Open Terminal in Session Directory", and the session manager read
 both kinds the same way.
+
+## Reconnection after an established disconnect (2026-12-21)
+
+A connection that ends after establishment is made again by the client
+runtime, with the same capped backoff the pre-hello retries use. The mux
+task's own error (`ChMuxError`: end of stream, timeout, protocol error) is
+reported on stderr and fanned out to the panes as a
+`TerminalUpdate::Error`, and the daemon logs why its mux task ended.
+
+Every route that held a live attachment is attached again on the new
+connection. The pane kept its view, so the runtime asks the daemon for the
+terminal's state (`TerminalCommand::WantState`) once the new attachment is
+wired; a session the daemon answers `TerminalNotFound` for reports
+`TerminalUpdate::Exited`, which the workspace reads as an ended session.
+The pane's command path survives the drop through a tap
+(`CommandTap`, `crates/horizon-shell-runtime/src/routing.rs`): the pane's
+forwarding thread hands each command to whichever attachment currently
+holds the receiving half.
+
+The deliberate teardowns are not reconnected: `drain`, and a `hand_over`
+that replaced the image, end the connection on purpose, and the shell
+replaces the runtime with a fresh one (`Reload Terminal Runtime`).

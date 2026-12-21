@@ -256,6 +256,7 @@ where
     let conn_task = tokio::spawn(async move {
         let _ = conn.await;
     });
+    let conn_abort = conn_task.abort_handle();
     let (calls_tx, calls_rx) = tokio::sync::mpsc::unbounded_channel();
     let hub = FakeTerminalHub {
         behavior: StdMutex::new(behavior),
@@ -273,6 +274,10 @@ where
         .expect("hand the hub client to the runtime");
     let serve_task = tokio::spawn(async move {
         let _ = server.serve().await;
+        // The real daemon aborts its mux once the serve loop ends
+        // (`serve_connection_halves`); a fake that keeps the socket open
+        // would hide the disconnect from the client under test.
+        conn_abort.abort();
     });
     (calls_rx, conn_task, serve_task)
 }
@@ -491,36 +496,234 @@ async fn dropping_the_terminal_runtime_does_not_send_drain() {
     );
 }
 
-/// The terminal runtime's counterpart: an established terminald that dies
-/// fans the failure into every terminal pane, and later panes inherit it
-/// rather than hanging.
+/// An established connection that ends reaches its panes with the chmux
+/// task's own report of why it ended, not just a bare disconnect.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_established_terminald_disconnect_reports_errors_without_reconnecting() {
+async fn an_established_disconnect_tells_the_panes_why() {
     let (client, server) = tokio::io::duplex(64 * 1024);
     let handle = TerminaldHandle::start_on_stream(client);
     let terminal = handle.start_terminal(Uuid::new_v4(), spec());
 
-    let (mut calls, conn, serve) = serve_fake_terminal_hub(server, FakeBehavior::default()).await;
+    let (mut calls, conn, _serve) = serve_fake_terminal_hub(server, FakeBehavior::default()).await;
     expect_terminald_handshake(&mut calls).await;
-    next_terminal_call(&mut calls).await;
+    let TerminalCall::CreateTerminal { peer, .. } = next_terminal_call(&mut calls).await else {
+        panic!("expected the terminal's create");
+    };
+    peer.events
+        .send(TerminalUpdate::Output(b"ready".to_vec()))
+        .await
+        .unwrap();
+    recv_output(terminal.events(), b"ready").await;
 
     conn.abort();
-    serve.abort();
 
     let terminal_error = terminal
         .events()
         .recv_timeout(Duration::from_secs(5))
         .unwrap();
-    std::assert_matches!(terminal_error, TerminalUpdate::Error(_));
+    let TerminalUpdate::Error(message) = terminal_error else {
+        panic!("expected the disconnect to reach the pane, got {terminal_error:?}");
+    };
+    assert!(
+        message.starts_with("established terminald disconnected"),
+        "the disconnect message was: {message}"
+    );
+    assert!(
+        message.contains("end of receive stream"),
+        "the message must carry the mux task's reason; it was: {message}"
+    );
+}
 
-    let late_terminal = handle.start_terminal(Uuid::new_v4(), spec());
+/// A connection that ends after establishment is made again, and the
+/// session it carried is attached to the daemon on the new one: the pane
+/// stays where it was, asks for the terminal's state again, and its
+/// output and input flow over the new attachment.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_established_disconnect_is_reconnected_and_the_sessions_reattached() {
+    let (socket_path, control_socket) = stub_socket_paths("trec");
+    let listener = bind_stub_listener(&socket_path);
+    let handle = TerminaldHandle::start(&socket_path, &control_socket);
+
+    let (stream, _) = listener.accept().await.unwrap();
+    let (mut calls, conn, _serve) = serve_fake_terminal_hub(stream, FakeBehavior::default()).await;
+    expect_terminald_handshake(&mut calls).await;
+
+    let id = Uuid::new_v4();
+    let terminal = handle.start_terminal(id, spec());
+    let TerminalCall::CreateTerminal {
+        session_id,
+        peer: before,
+        ..
+    } = next_terminal_call(&mut calls).await
+    else {
+        panic!("expected the terminal's create");
+    };
+    assert_eq!(session_id, id);
+    before
+        .events
+        .send(TerminalUpdate::Output(b"before".to_vec()))
+        .await
+        .unwrap();
+    recv_output(terminal.events(), b"before").await;
+
+    // The connection goes away with the session still running.
+    conn.abort();
+    let lost = terminal
+        .events()
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap();
+    std::assert_matches!(lost, TerminalUpdate::Error(message)
+        if message.starts_with("established terminald disconnected"));
+
+    let (stream, _) = listener.accept().await.unwrap();
+    let (mut calls_again, _conn_again, _serve_again) =
+        serve_fake_terminal_hub(stream, FakeBehavior::default()).await;
+    expect_terminald_handshake(&mut calls_again).await;
+    let TerminalCall::AttachTerminal {
+        session_id,
+        peer: Some(mut again),
+    } = next_terminal_call(&mut calls_again).await
+    else {
+        panic!("expected the session to be attached again");
+    };
+    assert_eq!(session_id, id);
+
+    // The pane kept its view, so the runtime asks for the state the
+    // daemon holds now.
+    let asked = tokio::time::timeout(Duration::from_secs(5), again.commands.recv())
+        .await
+        .expect("timed out waiting for the resync command")
+        .unwrap()
+        .expect("a command on the new attachment");
+    std::assert_matches!(asked, TerminalCommand::WantState);
+
+    again
+        .events
+        .send(TerminalUpdate::Output(b"after".to_vec()))
+        .await
+        .unwrap();
+    recv_output(terminal.events(), b"after").await;
+
+    let input = TerminalCommand::Input(b"typed".to_vec());
+    terminal.sender().send(input.clone()).unwrap();
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(5), again.commands.recv())
+            .await
+            .unwrap()
+            .unwrap(),
+        Some(input)
+    );
+
+    drop(handle);
+    let _ = std::fs::remove_file(&socket_path);
+}
+
+/// A session the daemon no longer has when the connection comes back is
+/// reported to its pane as ended, so the workspace closes it like any
+/// other session that ended.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_session_gone_from_the_daemon_reports_exited_on_the_reattach() {
+    let (socket_path, control_socket) = stub_socket_paths("tgone");
+    let listener = bind_stub_listener(&socket_path);
+    let handle = TerminaldHandle::start(&socket_path, &control_socket);
+
+    let (stream, _) = listener.accept().await.unwrap();
+    let (mut calls, conn, _serve) = serve_fake_terminal_hub(stream, FakeBehavior::default()).await;
+    expect_terminald_handshake(&mut calls).await;
+
+    let id = Uuid::new_v4();
+    let terminal = handle.start_terminal(id, spec());
+    let TerminalCall::CreateTerminal { peer, .. } = next_terminal_call(&mut calls).await else {
+        panic!("expected the terminal's create");
+    };
+    peer.events
+        .send(TerminalUpdate::Output(b"ready".to_vec()))
+        .await
+        .unwrap();
+    recv_output(terminal.events(), b"ready").await;
+
+    conn.abort();
     std::assert_matches!(
-        late_terminal
+        terminal
             .events()
             .recv_timeout(Duration::from_secs(5))
             .unwrap(),
         TerminalUpdate::Error(_)
     );
+
+    // The daemon the runtime comes back to no longer has the session.
+    let behavior = FakeBehavior {
+        missing_terminals: vec![id],
+        ..FakeBehavior::default()
+    };
+    let (stream, _) = listener.accept().await.unwrap();
+    let (mut calls_again, _conn_again, _serve_again) =
+        serve_fake_terminal_hub(stream, behavior).await;
+    expect_terminald_handshake(&mut calls_again).await;
+    let TerminalCall::AttachTerminal {
+        session_id,
+        peer: None,
+    } = next_terminal_call(&mut calls_again).await
+    else {
+        panic!("expected the re-attach to find the session gone");
+    };
+    assert_eq!(session_id, id);
+    std::assert_matches!(
+        terminal
+            .events()
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap(),
+        TerminalUpdate::Exited
+    );
+
+    drop(handle);
+    let _ = std::fs::remove_file(&socket_path);
+}
+
+/// A pane made while the connection is down waits for it: the create it
+/// queued is dispatched on the new connection, and the command it sent
+/// right away (a view's `WantState`) reaches the attachment that create
+/// wires.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_pane_made_during_an_outage_gets_its_create_and_first_command_after_the_reconnect() {
+    let (socket_path, control_socket) = stub_socket_paths("tdown");
+    let listener = bind_stub_listener(&socket_path);
+    let handle = TerminaldHandle::start(&socket_path, &control_socket);
+
+    let (stream, _) = listener.accept().await.unwrap();
+    let (mut calls, conn, _serve) = serve_fake_terminal_hub(stream, FakeBehavior::default()).await;
+    expect_terminald_handshake(&mut calls).await;
+
+    // The connection goes down before any terminal exists; the pane is
+    // made while the runtime is reconnecting.
+    conn.abort();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let id = Uuid::new_v4();
+    let terminal = handle.start_terminal(id, spec());
+    terminal.sender().send(TerminalCommand::WantState).unwrap();
+
+    let (stream, _) = listener.accept().await.unwrap();
+    let (mut calls_again, _conn_again, _serve_again) =
+        serve_fake_terminal_hub(stream, FakeBehavior::default()).await;
+    expect_terminald_handshake(&mut calls_again).await;
+    let TerminalCall::CreateTerminal {
+        session_id,
+        mut peer,
+        ..
+    } = next_terminal_call(&mut calls_again).await
+    else {
+        panic!("expected the queued create on the new connection");
+    };
+    assert_eq!(session_id, id);
+    let asked = tokio::time::timeout(Duration::from_secs(5), peer.commands.recv())
+        .await
+        .expect("timed out waiting for the first command")
+        .unwrap()
+        .expect("a command on the new attachment");
+    std::assert_matches!(asked, TerminalCommand::WantState);
+
+    drop(handle);
+    let _ = std::fs::remove_file(&socket_path);
 }
 
 /// Decision 6's skew insurance, end to end through the runtime: a terminald
@@ -729,15 +932,16 @@ async fn broadcast_terminal_color_scheme_targets_exactly_the_attached_sessions()
 /// semantics: the daemon drops a request over `RTC_MAX_REQUEST_BYTES`
 /// per-item, so the op fails loudly (the pane gets an error, never a
 /// hang) — and because rch latches the remote-send error onto the
-/// transported request channel, the connection then tears down (the
-/// runtime stops with the failure fanned out). Deliberate bluntness:
-/// every rtc request is a small fixed-shape struct, so exceeding the cap
-/// is a bug, never data — see `RTC_MAX_REQUEST_BYTES`'s doc.
+/// transported request channel, the connection then tears down. The
+/// runtime makes a new connection and goes on with it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_oversized_rtc_request_fails_the_op_and_stops_the_runtime() {
-    let (client, server) = tokio::io::duplex(1024 * 1024);
-    let handle = TerminaldHandle::start_on_stream(client);
-    let (mut calls, _conn, _serve) = serve_fake_terminal_hub(server, FakeBehavior::default()).await;
+async fn an_oversized_rtc_request_fails_the_op_and_the_runtime_makes_a_new_connection() {
+    let (socket_path, control_socket) = stub_socket_paths("tbig");
+    let listener = bind_stub_listener(&socket_path);
+    let handle = TerminaldHandle::start(&socket_path, &control_socket);
+
+    let (stream, _) = listener.accept().await.unwrap();
+    let (mut calls, _conn, _serve) = serve_fake_terminal_hub(stream, FakeBehavior::default()).await;
     expect_terminald_handshake(&mut calls).await;
 
     // A spawn spec far over the 64 KiB request cap.
@@ -754,13 +958,25 @@ async fn an_oversized_rtc_request_fails_the_op_and_stops_the_runtime() {
         "expected a create failure, got {update:?}"
     );
 
-    // The latched request channel ends the connection; later panes get
-    // the failure rather than a hang.
+    // The latched request channel ends the connection; the runtime makes
+    // a new one, on which a later terminal is created.
+    let (stream, _) = listener.accept().await.unwrap();
+    let (mut calls_again, _conn_again, _serve_again) =
+        serve_fake_terminal_hub(stream, FakeBehavior::default()).await;
+    expect_terminald_handshake(&mut calls_again).await;
     let late = handle.start_terminal(Uuid::new_v4(), spec());
-    std::assert_matches!(
-        late.events().recv_timeout(Duration::from_secs(10)).unwrap(),
-        TerminalUpdate::Error(_)
-    );
+    let TerminalCall::CreateTerminal { peer, .. } = next_terminal_call(&mut calls_again).await
+    else {
+        panic!("expected the later terminal's create on the new connection");
+    };
+    peer.events
+        .send(TerminalUpdate::Output(b"after".to_vec()))
+        .await
+        .unwrap();
+    recv_output(late.events(), b"after").await;
+
+    drop(handle);
+    let _ = std::fs::remove_file(&socket_path);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
