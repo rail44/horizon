@@ -210,7 +210,7 @@ cursor-icon = "1"
 # take (`src/plugin_host/`).
 wat = "1"
 # The digest an agent of the ACP registry is checked against.
-sha2 = "0.10"
+sha2 = "0.11"
 # An agent of the ACP registry served as a tarball.
 tar = "0.4"
 bzip2 = "0.6"

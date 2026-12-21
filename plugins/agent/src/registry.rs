@@ -824,7 +824,8 @@ async fn unzip(from: impl Read + std::io::Seek, into: &Path) -> Result<(), Strin
     let mut archive = zip::ZipArchive::new(from).map_err(|error| error.to_string())?;
     for at in 0..archive.len() {
         let file = archive.by_index(at).map_err(|error| error.to_string())?;
-        let path = into.join(inside(file.name())?);
+        let name = file.name().map_err(|error| error.to_string())?;
+        let path = into.join(inside(&name)?);
         if file.is_dir() {
             std::fs::create_dir_all(&path).map_err(|error| error.to_string())?;
             continue;
