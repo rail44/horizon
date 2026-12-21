@@ -20,8 +20,8 @@ mod styles {
                   font-size: var(--meta-size); line-height: var(--u28); color: var(--text);
                   cursor: pointer; outline: none; }
         .button:hover { background: var(--hover); }
-        .button:focus-visible { outline: var(--line-strong) solid var(--focus);
-                                outline-offset: var(--line); }
+        .button:focus { outline: var(--line-strong) solid var(--focus);
+                        outline-offset: var(--line); }
         .button.small { padding: 0 var(--u8); line-height: calc(var(--u4) * 5); }
         .button.primary { background: var(--accent); color: var(--on-accent); }
         .button.primary:hover { background: var(--accent); opacity: 0.9; }

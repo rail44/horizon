@@ -834,6 +834,46 @@ fn a_button_is_pressed_by_a_click_and_by_enter_or_space_and_leaves_the_keys_wher
     assert_eq!(&*element.name.local, "button");
 }
 
+/// A button the keys reach (Tab) draws the focus ring; one pressed with
+/// the pointer does not, as the keys stay where they were.
+#[test]
+fn a_button_the_keys_reach_draws_the_focus_ring_and_one_pressed_with_the_pointer_does_not() {
+    use horizon_components::Button;
+
+    let app = open(|| {
+        el("div").attr("style", "--focus: #ff0000;").child(
+            Button {
+                label: "Save".into(),
+                on_press: Some(Callback::new(|()| {})),
+                ..Default::default()
+            }
+            .view(),
+        )
+    });
+    let button = all(&app, "button")[0];
+    let focused = |app: &App| app.document().borrow().get_focussed_node_id();
+    let other = all(&app, "other")[0];
+    let (x, y, _, height) = bounds(&app, button);
+    // Just outside the button's left edge: past the 1px offset and halfway
+    // through the 2px line.
+    let at_ring = |app: &App| {
+        let color = painted(app);
+        color(x - 2., y + height / 2.)
+    };
+    let focus = [255, 0, 0];
+    // A press with the pointer leaves the keys where they were, and no ring.
+    El(other).focus();
+    app.resolve();
+    assert_ne!(at_ring(&app), focus);
+    click(&app, button, 0.5, 0.5);
+    assert_eq!(focused(&app), Some(other));
+    assert_ne!(at_ring(&app), focus);
+    // Tab brings the keys to it, and the ring with them.
+    named(&app, NamedKey::Tab);
+    assert_eq!(focused(&app), Some(button));
+    assert_eq!(at_ring(&app), focus);
+}
+
 /// A button whose picture stands in for the words: nothing is written on
 /// it, and the label is the name it is known by.
 #[test]
