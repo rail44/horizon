@@ -5,13 +5,18 @@
 //! not, is left out here by name with why ([`LEFT_OUT`]); every other case
 //! is run.
 
-use std::path::Path;
-
 use horizon_a2ui::catalog::{self, Kind};
 use horizon_a2ui::evaluate::{self, Scope};
 use horizon_a2ui::validate::{self, Components};
 use horizon_a2ui::{pattern, pointer, template};
 use serde_json::{Value, json};
+
+/// This crate's directory, as cargo says it when the test runs.
+fn package() -> std::path::PathBuf {
+    std::env::var("CARGO_MANIFEST_DIR")
+        .expect("cargo sets CARGO_MANIFEST_DIR")
+        .into()
+}
 
 /// The cases not run, each beginning of a name with why.
 const LEFT_OUT: &[(&str, &str)] = &[
@@ -76,9 +81,7 @@ const LEFT_OUT: &[(&str, &str)] = &[
 ];
 
 fn cases(suite: &str) -> Vec<Value> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/conformance")
-        .join(suite);
+    let path = package().join("tests/conformance").join(suite);
     let written = std::fs::read_to_string(&path).unwrap();
     let cases: Vec<Value> = serde_yaml_ng::from_str(&written).unwrap();
     (cases.into_iter())
@@ -403,7 +406,7 @@ fn what_is_wrong_with_components_is_refused() {
 /// properties and those needed, and its functions with their arguments.
 #[test]
 fn the_basic_catalog_is_upstreams() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/conformance/catalog.json");
+    let path = package().join("tests/conformance/catalog.json");
     let upstream: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let merged = |definition: &Value| {
         let mut properties = serde_json::Map::new();
@@ -477,7 +480,7 @@ fn the_basic_catalog_is_upstreams() {
 /// what Horizon refuses.
 #[test]
 fn the_catalogs_examples_are_taken() {
-    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/conformance/examples");
+    let directory = package().join("tests/conformance/examples");
     let mut refused = Vec::new();
     for file in std::fs::read_dir(directory).unwrap() {
         let path = file.unwrap().path();

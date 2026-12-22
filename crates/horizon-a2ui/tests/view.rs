@@ -15,6 +15,13 @@ use horizon_ui::{Accessor, App, Callback, Component, El, Setter, el, signal};
 use keyboard_types::{Key, NamedKey};
 use serde_json::{Value, json};
 
+/// This crate's directory, as cargo says it when the test runs.
+fn package() -> std::path::PathBuf {
+    std::env::var("CARGO_MANIFEST_DIR")
+        .expect("cargo sets CARGO_MANIFEST_DIR")
+        .into()
+}
+
 /// A surface on a page, and what it asked for.
 struct Shown {
     app: App,
@@ -330,8 +337,7 @@ fn a_tab_shows_its_own_by_the_keys_too() {
 /// Draws each of upstream's examples that is taken, and gives it to `look`
 /// with its name.
 fn each_example(look: impl Fn(&str, &Shown)) {
-    let directory =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/conformance/examples");
+    let directory = package().join("tests/conformance/examples");
     for file in std::fs::read_dir(directory).unwrap() {
         let path = file.unwrap().path();
         let written: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
