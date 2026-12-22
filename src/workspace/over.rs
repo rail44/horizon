@@ -55,6 +55,11 @@ pub(super) fn follow_extensions(shell: Shell) {
 }
 
 impl Over {
+    /// Whether it is a view of the extension `name`.
+    pub(super) fn is_of(&self, name: &str) -> bool {
+        self.held.as_ref().is_some_and(|held| held.of() == name)
+    }
+
     /// Takes the view out of the sheet, the sheet away, and says so.
     fn gone(self) {
         self.view.detach();
@@ -78,7 +83,7 @@ impl Shell {
                 let held = (by.as_ref()).and_then(|by| shell.hold(by).ok());
                 let before = kept.over.replace(Some(Over {
                     asked,
-                    _held: held,
+                    held,
                     view,
                     sheet,
                     there,

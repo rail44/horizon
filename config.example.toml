@@ -98,7 +98,9 @@ font_size = 13.0
 # rebuilt horizon-terminald; they go on), reload-config,
 # apply-layout (puts the workspace in one of the config file's layouts,
 # chosen from a list of their names), reset-extensions (lets go of the
-# extensions `horizon extension use` put in from their files), manage-sessions
+# extensions `horizon extension use` put in from their files), manage-extensions (lists
+# the extensions, to enable or disable each and see what it may reach),
+# manage-sessions
 # (the list of sessions over the workspace; a command of the sessions
 # extension), open-terminal-in-session-directory,
 # open-board,
@@ -282,6 +284,13 @@ cyan = "#56b6c2"
 # are made again. One that does not load is reported on stderr and left out.
 # A leading "~/" is expanded against $HOME.
 # extensions = ["~/src/your-extension/target/wasm32-wasip3/release/your_extension.wasm"]
+#
+# disabled_extensions names the extensions that are not run, those Horizon
+# comes with too: their views, commands and jobs are not there, and the
+# sessions they host are out of reach, until they are enabled again. The
+# `Manage Extensions` command shows every extension, with what it may
+# reach, and writes this as each is turned on or off.
+# disabled_extensions = ["wiki"]
 #
 # Every extension's file, those Horizon comes with too, is kept compiled
 # in $XDG_CACHE_HOME/horizon/wasm (falling back to ~/.cache/horizon/wasm),

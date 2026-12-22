@@ -7,7 +7,8 @@ use std::rc::Rc;
 
 use horizon_components::{
     AlertDialog, Badge, BadgedIcon, ColorPicker, ContextMenu, Field, GivenIcon, Icon, LIST_ROW,
-    MenuButton, MenuItem, MenuLabel, Picker, PickerRow, ROW_SELECTED, Range, Select, Slider, Tone,
+    MenuButton, MenuItem, MenuLabel, Picker, PickerRow, ROW_SELECTED, Range, Select, Slider,
+    Switch, Tone,
 };
 use horizon_theme_css::{Theme, themed};
 use horizon_ui::blitz_dom::NodeId;
@@ -135,6 +136,42 @@ fn list_rows_draw_an_accent_border_for_selection_and_the_hover_ground_under_the_
         assert_eq!(color(x, y), hover);
         assert_eq!(at(&color, top(rows[1])), accent);
     }
+}
+
+/// A switch tells what it is turned to by a press and by Space, and shows
+/// what it is over: on, its knob is at the right.
+#[test]
+fn a_switch_turns_by_a_press_and_by_the_keys() {
+    let (on, set_on) = signal(false);
+    let made = Rc::new(RefCell::new(None));
+    let kept = made.clone();
+    let app = open(move || {
+        let switch = Switch {
+            label: "the sample".into(),
+            on,
+            on_change: Callback::new(move |to| set_on.set(to)),
+        }
+        .view();
+        *kept.borrow_mut() = Some(switch);
+        switch
+    });
+    let switch = made.borrow().unwrap();
+    let knob = |app: &App| bounds(app, all(app, "knob")[0]).0;
+    let off = knob(&app);
+    let (x, y) = point(&app, switch.0, 0.5, 0.5);
+    for step in [Pointer::Move, Pointer::Down, Pointer::Up] {
+        pointer(&app, x, y, step);
+    }
+    app.resolve();
+    assert!(on.get_untracked());
+    assert!(knob(&app) > off);
+    switch.focus();
+    app.resolve();
+    key(&app, Key::Character(" ".into()), Modifiers::empty());
+    assert!(!on.get_untracked());
+    assert_eq!(knob(&app), off);
+    named(&app, NamedKey::Enter);
+    assert!(on.get_untracked());
 }
 
 #[test]

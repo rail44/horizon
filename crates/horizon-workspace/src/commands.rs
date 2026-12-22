@@ -56,6 +56,9 @@ command_ids! {
         /// their files: the configuration's and the shell's own are loaded
         /// in their place.
         ResetExtensions,
+        /// Shows the extensions in a tab: each one enabled or not, and
+        /// what it may reach.
+        ManageExtensions,
         /// Opens a new terminal tab whose cwd is the active session's
         /// `directory` -- v1's "hunt down the agent's worktree and cd there" fix,
         /// scoped to the active session only.
@@ -222,6 +225,12 @@ impl CommandId {
                 CommandCategory::Workspace,
                 "Let go of the extensions `horizon extension use` put in from their files.",
             ),
+            CommandId::ManageExtensions => (
+                "manage-extensions",
+                "Manage Extensions",
+                CommandCategory::Workspace,
+                "Show the extensions, to enable or disable each and see what it may reach.",
+            ),
             CommandId::OpenTerminalInSessionDirectory => (
                 "open-terminal-in-session-directory",
                 "Open Terminal in Session Directory",
@@ -280,6 +289,7 @@ pub fn command_enabled(command_id: CommandId, state: CommandState) -> bool {
         | CommandId::ReloadConfig
         | CommandId::ApplyLayout
         | CommandId::ResetExtensions
+        | CommandId::ManageExtensions
         | CommandId::IncreaseFontSize
         | CommandId::DecreaseFontSize
         | CommandId::ResetFontSize => true,

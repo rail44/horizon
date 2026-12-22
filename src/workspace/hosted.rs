@@ -485,6 +485,30 @@ impl Shell {
         (kept.hosting.unreachable.borrow_mut()).retain(|session| !of_it.contains(session));
     }
 
+    /// Has the sessions the extensions `names` host be out of reach, as the
+    /// session list shows them.
+    pub(super) fn unreach_sessions_of(&self, names: &[&'static str]) {
+        let now_ms = horizon_components::now_ms();
+        let hosted: Vec<SessionId> = self.model.with_untracked(|model| {
+            (model.session_summaries().into_iter())
+                .filter(|summary| !model.session_is_unstarted(summary.id))
+                .filter(|summary| {
+                    matches!(summary.kind, SessionKind::Hosted(name) if names.contains(&name))
+                })
+                .map(|summary| summary.id)
+                .collect()
+        });
+        if hosted.is_empty() {
+            return;
+        }
+        self.set_model.update(|model| {
+            for session in hosted {
+                let doing = Some(Doing::Hosted(HostedActivity::unavailable()));
+                model.set_session_activity(session, doing, None, now_ms);
+            }
+        });
+    }
+
     /// Whether the workspace keeps `session` of an extension's.
     pub fn keeps_hosted(&self, session: SessionId) -> bool {
         self.kept().hosting.hosted.borrow().contains_key(&session)

@@ -1,7 +1,7 @@
 //! What views are made of: a chip, an icon (one with a badge on its
 //! corner too), a button and a menu button, a
 //! card, an alert dialog, a field's box, the controls a view places (a
-//! slider, a select, a color picker), and the way back through the links a
+//! slider, a select, a switch, a color picker), and the way back through the links a
 //! pane followed. A control is built over a signal of
 //! the value it edits, and tells whoever placed it when a person changed
 //! it.
@@ -49,6 +49,7 @@ mod picker;
 mod select;
 mod selection;
 mod slider;
+mod switch;
 mod time;
 
 pub use alert::AlertDialog;
@@ -73,6 +74,7 @@ pub use selection::{
     move_keys, remembered_selection, remembered_selection_with_search, selected_key,
 };
 pub use slider::{Range, Slider};
+pub use switch::Switch;
 pub use time::{Clock, age, age_sentence, epoch_ms, now_ms};
 
 /// Hears where the pointer is, on the page.

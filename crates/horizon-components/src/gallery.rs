@@ -7,7 +7,7 @@ use horizon_ui::{Accessor, Callback, Component, El, el};
 use super::{
     AlertDialog, Badge, BadgedIcon, Button, ButtonKind, ButtonSize, CARD, CARD_SENT, Chip, Field,
     Icon, LINK, LIST_ROW, MenuButton, MenuItem, MenuLabel, Notice, NoticeTone, Prompt,
-    ROW_SELECTED, Tone,
+    ROW_SELECTED, Switch, Tone,
 };
 
 mod styles {
@@ -27,6 +27,17 @@ mod styles {
         .holds-open { width: calc(var(--u32) * 7); height: calc(var(--u32) * 4);
                       display: flex; justify-content: flex-end; }
     "}
+}
+
+/// A switch that starts `on`, and turns as it is pressed.
+fn switch(on: bool) -> El {
+    let (on, set_on) = horizon_ui::signal(on);
+    Switch {
+        label: "sample".into(),
+        on,
+        on_change: Callback::new(move |to| set_on.set(to)),
+    }
+    .view()
 }
 
 /// One component in the gallery: its name, and lines of it as it is
@@ -267,6 +278,10 @@ pub fn gallery() -> El {
     ];
     let gallery = el("div")
         .class(styles::GALLERY)
+        .child(entry(
+            "switch",
+            vec![("on, and off", vec![switch(true), switch(false)])],
+        ))
         .child(entry(
             "chip",
             vec![

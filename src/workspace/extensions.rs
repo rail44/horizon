@@ -9,6 +9,10 @@
 //! all the shell gives an extension, until `horizon extension reset` (or
 //! the `Reset Extensions` command) lets go of it or the shell is started
 //! again. Reading the configuration again leaves it in.
+//!
+//! One the configuration disables (`disabled_extensions`) is read, for
+//! what its manifest says, and not run: to all but the view that lists
+//! the extensions ([`super::manage_extensions`]) it is not there.
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -73,16 +77,117 @@ pub(super) struct Watched {
 }
 
 impl Shell {
-    /// The extensions loaded.
+    /// The extensions loaded, and enabled.
     pub(super) fn extensions(&self) -> Vec<Arc<Extension>> {
+        let mut extensions = self.installed_extensions();
+        extensions.retain(|extension| self.extension_enabled(extension.name));
+        extensions
+    }
+
+    /// The extension named `name`, if one was loaded and is enabled.
+    pub(super) fn extension(&self, name: &str) -> Option<Arc<Extension>> {
+        (self.extensions().into_iter()).find(|extension| extension.name == name)
+    }
+
+    /// The extensions loaded, those disabled too.
+    pub(super) fn installed_extensions(&self) -> Vec<Arc<Extension>> {
         self.kept().extensions.loaded.borrow().clone()
     }
 
-    /// The extension named `name`, if one was loaded.
-    pub(super) fn extension(&self, name: &str) -> Option<Arc<Extension>> {
-        (self.kept().extensions.loaded.borrow().iter())
-            .find(|extension| extension.name == name)
-            .cloned()
+    /// Whether the configuration in use leaves the extension `name`
+    /// enabled.
+    pub(super) fn extension_enabled(&self, name: &str) -> bool {
+        let kept = self.kept();
+        let config = kept.config.borrow();
+        !(config.disabled_extensions.iter()).any(|disabled| disabled == name)
+    }
+
+    /// What a pane of the plugin `name` says where that is a view of an
+    /// extension that is disabled.
+    pub(super) fn said_disabled(&self, name: &str) -> Option<String> {
+        let (named, _) = crate::extension::view_named(name);
+        let installed = self.installed_extensions();
+        let extension = installed.iter().find(|extension| extension.name == named)?;
+        (!self.extension_enabled(named)).then(|| {
+            format!(
+                "The extension “{}” is disabled. `Manage Extensions` enables it.",
+                extension.title
+            )
+        })
+    }
+
+    /// Enables the extension `name`, or disables it, now and in the
+    /// configuration's file. An error is why the file was not written; it
+    /// is done all the same, for as long as the shell runs.
+    pub fn enable_extension(&self, name: &str, enabled: bool) -> Result<(), String> {
+        let kept = self.kept();
+        let mut disabled = kept.config.borrow().disabled_extensions.clone();
+        disabled.retain(|other| other != name);
+        if !enabled {
+            disabled.push(name.to_string());
+        }
+        self.disable_extensions(disabled);
+        let Some(file) = &kept.settings_file else {
+            return Ok(());
+        };
+        crate::config_document::edit(file, |document| {
+            let names =
+                crate::config_document::array(document.as_table_mut(), "disabled_extensions")
+                    .map_err(|error| crate::config_document::said(file, &error))?;
+            crate::config_document::include(names, name, !enabled);
+            Ok(())
+        })
+    }
+
+    /// Has the extensions `disabled` names be the ones disabled. What runs
+    /// of one disabled is let go of, and its panes say so; the sessions it
+    /// hosts are kept in the workspace, out of reach until it is enabled
+    /// again.
+    pub(super) fn disable_extensions(&self, disabled: Vec<String>) {
+        let kept = self.kept();
+        let (mut changed, mut stopped) = (Vec::new(), Vec::new());
+        for extension in self.installed_extensions() {
+            let name = extension.name;
+            let enabled = !disabled.iter().any(|disabled| disabled == name);
+            if enabled != self.extension_enabled(name) {
+                changed.push(name);
+                if !enabled {
+                    stopped.push(name);
+                }
+            }
+        }
+        // (Before it is disabled: its sessions are found by it.)
+        for name in &stopped {
+            self.stop_extension(name);
+        }
+        kept.config.borrow_mut().disabled_extensions = disabled;
+        if changed.is_empty() {
+            return;
+        }
+        self.unreach_sessions_of(&stopped);
+        self.remake_panes_of(&changed);
+        self.remake_panes_where(|model, pane| {
+            let kind =
+                (model.pane_session_id(pane)).and_then(|session| model.session_kind(session));
+            matches!(kind, Some(horizon_workspace::SessionKind::Hosted(name)) if changed.contains(&name))
+        });
+        self.set_extensions_taken.update(|taken| *taken += 1);
+    }
+
+    /// Lets go of what runs of the extension `name` beside its panes and
+    /// the status bar: what it asks its person, its view over the
+    /// workspace, its instance as a provider with the sessions it hosts,
+    /// and its jobs.
+    fn stop_extension(&self, name: &str) {
+        let kept = self.kept();
+        self.refuse_permits_of(name);
+        let over = (kept.over.borrow().as_ref()).is_some_and(|over| over.is_of(name));
+        if over {
+            self.set_modal.set(None);
+        }
+        self.let_go_of_provider(name);
+        self.forget_hosted_of(name);
+        self.stop_instance(name);
     }
 
     /// The extension, and its view of a pane, that the plugin name `name`
@@ -232,25 +337,30 @@ impl Shell {
         Ok(())
     }
 
+    /// Where `extension` is from: `temporary`, `own` or `configured`
+    /// (`horizon_control::contract::ExtensionEntry`).
+    pub(super) fn extension_source(&self, extension: &Extension) -> &'static str {
+        let kept = self.kept();
+        let tried = kept.extensions.tried.borrow();
+        if tried.iter().any(|(_, file)| *file == extension.file) {
+            "temporary"
+        } else if kept.extensions.own.contains(&extension.file) {
+            "own"
+        } else {
+            "configured"
+        }
+    }
+
     /// The extensions loaded and where each is from, as the control plane
     /// says them.
     pub(super) fn extensions_body(&self) -> EnvelopeBody {
         let kept = self.kept();
-        let tried = kept.extensions.tried.borrow();
         let extensions = (kept.extensions.loaded.borrow().iter())
-            .map(|extension| {
-                let source = if tried.iter().any(|(_, file)| *file == extension.file) {
-                    "temporary"
-                } else if kept.extensions.own.contains(&extension.file) {
-                    "own"
-                } else {
-                    "configured"
-                };
-                ExtensionEntry {
-                    name: extension.name.to_string(),
-                    source: source.to_string(),
-                    file: extension.file.to_string_lossy().into_owned(),
-                }
+            .map(|extension| ExtensionEntry {
+                name: extension.name.to_string(),
+                source: self.extension_source(extension).to_string(),
+                file: extension.file.to_string_lossy().into_owned(),
+                enabled: self.extension_enabled(extension.name),
             })
             .collect();
         EnvelopeBody::Extensions(horizon_control::contract::Extensions { extensions })

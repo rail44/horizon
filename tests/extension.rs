@@ -2494,3 +2494,280 @@ fn an_extensions_command_is_answered_in_the_frame_it_answers_in() {
         })
     );
 }
+
+impl Opened {
+    /// `Manage Extensions`: the pane that lists the extensions, with the
+    /// keys.
+    fn manage(&self) {
+        self.shell.execute(CommandId::ManageExtensions);
+        self.until("the extensions listed", || {
+            self.model(Workspace::cursor_pane_id)
+                .and_then(|pane| self.shell.pane_element(pane))
+                .is_some_and(|pane| {
+                    !horizon_ui::testing::find(&self.app, pane, "extension").is_empty()
+                })
+        });
+        self.settle();
+    }
+
+    /// A press on the first of `class` in the cursor's pane.
+    fn press(&self, class: &str) {
+        let (x, y) = self.middle(self.all(class)[0]);
+        click_at(&self.app, x, y);
+        self.settle();
+    }
+}
+
+/// The Markdown view with a pane on a file, and the extensions listed in
+/// another, over a configuration of the test's own: the shell, the pane
+/// and the configuration's file.
+fn managing_the_markdown_view() -> (Opened, PaneId, PathBuf) {
+    let directory = pages();
+    let page = directory.path().join("a.md");
+    let file = directory.path().join("config.toml");
+    std::fs::write(&file, "# mine\n[ui]\nfont_family = \"Mono\"\n").unwrap();
+    let mut opened = open_with(Opening {
+        extensions: vec![component()],
+        config: horizon_config::parse(&std::fs::read_to_string(&file).unwrap()).unwrap(),
+        settings_file: Some(file.clone()),
+        ..Opening::default()
+    });
+    opened._scratch.push(directory);
+    opened.markdown_pane(&page);
+    opened.until("the page", || opened.text().contains("body"));
+    let pane = opened.model(Workspace::cursor_pane_id).unwrap();
+    opened.manage();
+    (opened, pane, file)
+}
+
+/// Turned off by its switch, an extension is not run and its views are
+/// not to choose; its pane stays, and says so. The configuration has it,
+/// the rest of the file as it was. Turned on again, the pane shows what it
+/// did.
+#[test]
+fn an_extension_is_disabled_and_enabled_by_its_switch() {
+    let (opened, pane, file) = managing_the_markdown_view();
+    let listing = opened.model(Workspace::cursor_pane_id).unwrap();
+    opened.press("switch");
+    opened.until("the instance gone", || !opened.shell.running("markdown"));
+    let written = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        written.contains("# mine\n[ui]\nfont_family = \"Mono\"\n"),
+        "{written}"
+    );
+    let config = horizon_config::parse(&written).unwrap();
+    assert_eq!(config.disabled_extensions, ["markdown"]);
+    assert!(config.ui.font_family.is_some());
+    let answer = opened.new_markdown(Path::new("/"), "other.md");
+    std::assert_matches!(answer, EnvelopeBody::Error(_), "{answer:?}");
+
+    opened.back_to(pane);
+    opened.until("the pane says so", || {
+        opened
+            .text()
+            .contains("The extension “Markdown” is disabled.")
+    });
+    assert_eq!(opened.plugin_of(pane).as_deref(), Some("markdown"));
+
+    opened.back_to(listing);
+    opened.press("switch");
+    let written = std::fs::read_to_string(&file).unwrap();
+    let config = horizon_config::parse(&written).unwrap();
+    assert!(config.disabled_extensions.is_empty(), "{written}");
+    opened.back_to(pane);
+    opened.until("the page again", || opened.text().contains("body"));
+}
+
+/// Space turns the selected extension, and so does the view's command.
+#[test]
+fn the_keys_and_the_command_turn_the_selected_extension() {
+    let (opened, _, _) = managing_the_markdown_view();
+    opened.key(Key::Character(" ".into()));
+    opened.until("disabled", || !opened.in_listing_enabled("markdown"));
+    let answer = opened.ask(
+        "plugin-command",
+        serde_json::json!({ "name": "toggle-extension" }),
+    );
+    std::assert_matches!(answer, EnvelopeBody::Ok { .. }, "{answer:?}");
+    assert!(opened.in_listing_enabled("markdown"));
+}
+
+impl Opened {
+    /// Whether `horizon extension list` says `name` is enabled.
+    fn in_listing_enabled(&self, name: &str) -> bool {
+        self.settle();
+        let answer = self.shell.control(&ControlRequest::Query(Query {
+            what: "extensions".to_string(),
+        }));
+        let EnvelopeBody::Extensions(listed) = answer else {
+            panic!("{answer:?}");
+        };
+        (listed.extensions.iter().find(|one| one.name == name))
+            .expect("listed")
+            .enabled
+    }
+}
+
+/// The keys on a switch turn its own extension, once.
+#[test]
+fn a_switch_with_the_keys_turns_its_extension_once() {
+    let (opened, _, _) = managing_the_markdown_view();
+    horizon_ui::El(opened.all("switch")[0]).focus();
+    opened.settle();
+    opened.key(Key::Character(" ".into()));
+    assert!(!opened.in_listing_enabled("markdown"));
+    opened.key(Key::Named(NamedKey::Enter));
+    assert!(opened.in_listing_enabled("markdown"));
+}
+
+/// Where the configuration cannot be written, the extension is disabled
+/// all the same, and the list says it was not written.
+#[test]
+fn what_could_not_be_written_is_said_and_holds() {
+    let directory = directory();
+    let file = directory.path().join("a-file");
+    std::fs::write(&file, "").unwrap();
+    let opened = open_with(Opening {
+        extensions: vec![component()],
+        settings_file: Some(file.join("config.toml")),
+        ..Opening::default()
+    });
+    opened.manage();
+    opened.press("switch");
+    assert!(!opened.in_listing_enabled("markdown"));
+    let text = opened.text();
+    assert!(text.contains("Not written to the configuration"), "{text}");
+}
+
+/// An extension the configuration disables is not run from the start, and
+/// is listed; the configuration read again without it enables it.
+#[test]
+fn an_extension_the_configuration_disables_is_not_there_until_it_is_enabled() {
+    let config = horizon_config::RawConfig {
+        disabled_extensions: vec!["markdown".to_string()],
+        ..Default::default()
+    };
+    let opened = open_with(Opening {
+        extensions: vec![component()],
+        config,
+        ..Opening::default()
+    });
+    assert!(!opened.in_chooser("Markdown"));
+    assert!(!opened.in_listing_enabled("markdown"));
+    opened.manage();
+    assert!(opened.text().contains("Markdown"));
+    opened
+        .shell
+        .apply_config(&horizon_config::RawConfig::default());
+    opened.settle();
+    assert!(opened.in_chooser("Markdown"));
+    assert!(opened.in_listing_enabled("markdown"));
+}
+
+/// The session an extension hosts is let go of as the extension is
+/// disabled, not ended, and resumed when it is enabled again.
+#[test]
+fn a_hosted_session_waits_out_its_extension_being_disabled() {
+    let opened = the_fixture_and_its_provider();
+    let session = SessionId::new();
+    let kind = SessionKind::Hosted("fixture-provider");
+    (opened.shell.set_model).update(|model| model.register_detached_session(kind, session));
+    opened.until("kept", || opened.shell.keeps_hosted(session));
+    let state = || {
+        (opened.summary(session).expect("the session").activity)
+            .map(|activity| activity.state().to_string())
+    };
+    opened.until("running", || state().as_deref() == Some("running"));
+
+    (opened.shell.enable_extension("fixture-provider", false)).unwrap();
+    opened.settle();
+    assert!(!opened.shell.keeps_hosted(session));
+    assert_eq!(opened.shell.providing(), 0);
+    assert_eq!(state().as_deref(), Some("unavailable"));
+
+    (opened.shell.enable_extension("fixture-provider", true)).unwrap();
+    opened.until("kept again", || opened.shell.keeps_hosted(session));
+    opened.until("running again", || state().as_deref() == Some("running"));
+}
+
+/// A job does not keep an extension that is disabled.
+#[test]
+fn an_extensions_job_ends_as_it_is_disabled() {
+    let opened = open_with(Opening {
+        extensions: vec![fixture()],
+        ..Opening::default()
+    });
+    opened.new_fixture("job");
+    opened.until("the pane's view", || opened.text().contains("job started"));
+    opened.shell.enable_extension("fixture", false).unwrap();
+    opened.until("let go of", || !opened.shell.running("fixture"));
+}
+
+/// What a disabled extension asked its person is asked no longer.
+#[test]
+fn what_an_extension_asked_leaves_as_it_is_disabled() {
+    use horizon::workspace::Modal;
+    let opened = the_fixture_fetching();
+    opened.new_fixture("fetched");
+    opened.until("the question", || {
+        matches!(opened.shell.modal(), Some(Modal::Permit(_)))
+    });
+    opened.shell.enable_extension("fixture", false).unwrap();
+    opened.until("the question left", || opened.shell.modal().is_none());
+    opened.settle();
+    assert!(opened.shell.modal().is_none());
+}
+
+/// The list says what an extension reaches, and what is permitted of it;
+/// what is taken back is asked for again.
+#[test]
+fn what_an_extension_is_permitted_is_listed_and_taken_back() {
+    use horizon::workspace::Modal;
+    let opened = the_fixture_fetching();
+    opened.manage();
+    let text = opened.text();
+    assert!(text.contains("each once you permit it"), "{text}");
+    assert!(text.contains("first.example"), "{text}");
+    assert!(
+        text.contains("Calls ") && text.contains("agent/sessions"),
+        "{text}"
+    );
+    assert_eq!(opened.all("permitted").len(), 1);
+    let button = horizon_ui::testing::find(&opened.app, opened.all("permitted")[0], "button")[0];
+    let (x, y) = opened.middle(button);
+    click_at(&opened.app, x, y);
+    opened.settle();
+    assert!(opened.all("permitted").is_empty());
+    opened.new_fixture("fetched");
+    opened.until("the question", || {
+        matches!(opened.shell.modal(), Some(Modal::Permit(_)))
+    });
+    assert!(opened.text().contains("fetch from first.example?"));
+}
+
+/// Paints the list of the extensions the shell comes with, one of them
+/// disabled and one permitted some of what it reaches, to the file
+/// `HORIZON_EXTENSIONS_OUT` names (a PPM): a picture for a person to look
+/// at. Run by hand.
+#[test]
+#[ignore = "writes a picture for a person: set HORIZON_EXTENSIONS_OUT"]
+fn paint_the_extensions() {
+    let out = std::env::var_os("HORIZON_EXTENSIONS_OUT").expect("HORIZON_EXTENSIONS_OUT");
+    let mut config = horizon_config::RawConfig {
+        disabled_extensions: vec!["board".to_string()],
+        ..Default::default()
+    };
+    let grant = horizon_config::RawExtensionGrant {
+        fetch: vec!["cdn.agentclientprotocol.com".to_string()],
+        start: vec!["npx".to_string()],
+    };
+    config.grants.extension.insert("agent".to_string(), grant);
+    let opened = open_with(Opening {
+        extensions: own(),
+        config,
+        settings_file: Some(PathBuf::from("/home/you/.config/horizon/config.toml")),
+        ..Opening::default()
+    });
+    opened.manage();
+    horizon_ui::testing::paint(&opened.app).write_ppm(out);
+}

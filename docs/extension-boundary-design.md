@@ -534,6 +534,36 @@ At the boundary (`crates/horizon-ui/wit/plugin.wit`):
   comes as a stream of bytes, and ends where the connection does if it
   ends first.
 
+## The extensions, listed
+
+Status: built (`src/workspace/manage_extensions.rs`).
+
+`Manage Extensions` (also `horizon new extensions`, and in the view
+chooser) shows every extension loaded in a view of the shell's own, which
+is there whatever is disabled.
+
+- **Enabled or not.** A switch on each. `disabled_extensions`, at the top
+  level of `config.toml`, names those that are not; the view writes it,
+  the rest of the file as it was, and `Reload Config` takes it in. A
+  disabled extension is read, for its manifest, and not run: its views,
+  its commands, the interfaces it provides and its place in the status bar
+  are not there. As it is disabled its instance ends with its jobs, what
+  it has asked its person is refused, and a view of it over the workspace
+  is taken away. Its panes stay, and say it is disabled.
+- **Its sessions.** Those it hosts are kept in the workspace, out of
+  reach, and are resumed when it is enabled again. None is ended.
+- **What it may reach.** From its manifest: the directories it is lent,
+  the hosts it fetches from, whether it starts programs, what it reads or
+  acts on of the workspace's sessions, the interfaces of other
+  extensions it calls, and the theme. Beside the hosts and
+  programs is each one its person has permitted (`[grants.extension]`),
+  with a button that takes it back: the extension's person is asked when
+  it reaches for it next. What it has begun by then goes on. The view
+  permits nothing itself.
+
+Where the configuration cannot be written, what was changed holds until
+Horizon ends, and the view says so.
+
 ## An extension's own settings
 
 Status: built (board #152).

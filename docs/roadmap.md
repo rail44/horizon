@@ -41,6 +41,10 @@ the `horizon` command line.
   in its conversation or in a pane beside it, as A2UI
   ([design](a2ui-design.md)). Built. Open: a chart component, and drawing
   one while the agent is still writing it.
+- **Managing extensions.** A view that lists them, each enabled or
+  disabled, with what it may reach and what its person has permitted, to
+  take back ([the boundary](extension-boundary-design.md), "The
+  extensions, listed"). Built.
 - **Extensions off the UI thread.** An extension's tasks run from, and
   are paced by, the UI thread's loop. What is of the UI stays there;
   heavy work is an `async` function marked `#[background]`, run today in

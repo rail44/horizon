@@ -167,7 +167,8 @@ horizon extension list
   own. The `Reset Extensions` command does the same for all of them from
   the palette.
 - `list` says each extension loaded on a line: its name, where it is from
-  (`own`, `configured` or `temporary`) and its file.
+  (`own`, `configured` or `temporary`), its file, and `(disabled)` where
+  the configuration disables it.
 
 `use` and `reset` are answered once the components are read, off the UI
 thread, with the extensions as they then are; a component that does not

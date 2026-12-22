@@ -7,9 +7,9 @@
 //! pane, and lives until the model lets the pane go. Splitting, closing,
 //! resizing and changing tab change only the boxes around it.
 //!
-//! A pane shows a terminal, a preview, or a view of an extension's (an
-//! agent's session, a Markdown file, a page of the project wiki, the
-//! board's task list or one task's thread, ...). Creating one asks which;
+//! A pane shows a terminal, a preview, the list of extensions, or a view
+//! of an extension's (an agent's session, a Markdown file, a page of the
+//! project wiki, the board's task list or one task's thread, ...). Creating one asks which;
 //! a Markdown file is opened by naming it (`horizon new markdown <path>`),
 //! and a thread from the list.
 //!
@@ -60,6 +60,7 @@ mod keys;
 mod layouts;
 mod lent_cursor;
 mod links;
+mod manage_extensions;
 mod move_to;
 mod moving;
 mod naming;
@@ -504,7 +505,7 @@ struct Over {
     asked: u64,
     /// What holds the instance of the extension whose view it is, while
     /// it is there.
-    _held: Option<instances::Hold>,
+    held: Option<instances::Hold>,
     view: El,
     /// The sheet made around it.
     sheet: El,
@@ -537,7 +538,7 @@ struct Content {
 
 impl Content {
     /// A pane with nothing to show, saying `why`.
-    fn unshown(why: &'static str) -> Self {
+    fn unshown(why: &str) -> Self {
         Self {
             root: el("div")
                 .class(styles::EMPTY)
@@ -699,6 +700,9 @@ pub struct Shell {
     /// beside their panes (a view's icon) follows it.
     extensions_taken: Accessor<u32>,
     set_extensions_taken: Setter<u32>,
+    /// How many times what extensions are permitted changed.
+    permits_changed: Accessor<u32>,
+    set_permits_changed: Setter<u32>,
     kept: Stored<Rc<Kept>>,
     root: El,
 }
@@ -944,17 +948,23 @@ impl Shell {
                 terminal: None,
                 plugin: Some(plugin),
             },
-            None => Content::unshown(match self.extensions_read() {
-                true => "Starting the session.",
-                false => "Reading the agent's extension.",
-            }),
+            None => {
+                let disabled = match kind {
+                    SessionKind::Hosted(name) => self.said_disabled(name),
+                    SessionKind::Terminal => None,
+                };
+                Content::unshown(disabled.as_deref().unwrap_or(match self.extensions_read() {
+                    true => "Starting the session.",
+                    false => "Reading the agent's extension.",
+                }))
+            }
         }
     }
 
     /// The view of the plugin the model has for `id`.
     fn plugin_view(&self, id: PaneId) -> Content {
         let shown = (self.model).with_untracked(|model| model.pane_plugin(id).cloned());
-        let mounted = shown.and_then(|shown| self.mount_plugin(id, &shown));
+        let mounted = (shown.as_ref()).and_then(|shown| self.mount_plugin(id, shown));
         match mounted {
             Some((root, plugin)) => Content {
                 root,
@@ -963,10 +973,13 @@ impl Shell {
             },
             // (An extension's pane kept from the last run is made again
             // when the extensions have been read.)
-            None => Content::unshown(match self.extensions_read() {
-                true => "This view's plugin is not here.",
-                false => "Reading this view's plugin.",
-            }),
+            None => {
+                let disabled = shown.and_then(|shown| self.said_disabled(&shown.name));
+                Content::unshown(disabled.as_deref().unwrap_or(match self.extensions_read() {
+                    true => "This view's plugin is not here.",
+                    false => "Reading this view's plugin.",
+                }))
+            }
         }
     }
 
@@ -1184,7 +1197,7 @@ impl Shell {
     /// A new pane at `placement`: of the view chosen, when there is more
     /// than terminals to choose from.
     fn place(&self, placement: Placement) {
-        if !self.extensions().is_empty() {
+        if !self.installed_extensions().is_empty() {
             self.open(Modal::Chooser(placement));
         } else {
             self.create(SessionKind::Terminal, placement);
@@ -1423,10 +1436,12 @@ impl Shell {
         crate::window::set_animation_every_nth_refresh(config.ui.animation_every_nth_refresh);
         let theme = Theme::from_config(config);
         let kept = self.kept();
+        self.disable_extensions(config.disabled_extensions.clone());
         *kept.config.borrow_mut() = config.clone();
         kept.configured_size.set(theme.font_size);
         *kept.keymap.borrow_mut() = Keymap::from_config(config);
         kept.permits.set(&config.grants.extension);
+        self.set_permits_changed.update(|changed| *changed += 1);
         for (extension, feed) in kept.settings.borrow().iter() {
             feed.set(crate::extension_settings::json_of(
                 config.extension.get(extension),
@@ -1591,6 +1606,7 @@ fn open(spawn: Spawn, opening: Opening) -> Shell {
     let (remade, set_remade) = signal(HashMap::new());
     let (status_asked, set_status_asked) = signal(0);
     let (extensions_taken, set_extensions_taken) = signal(0);
+    let (permits_changed, set_permits_changed) = signal(0);
     let shell = Shell {
         model,
         set_model,
@@ -1615,6 +1631,8 @@ fn open(spawn: Spawn, opening: Opening) -> Shell {
         set_status_asked,
         extensions_taken,
         set_extensions_taken,
+        permits_changed,
+        set_permits_changed,
         kept: Stored::new(Rc::new(Kept {
             views: std::cell::OnceCell::new(),
             made: RefCell::default(),

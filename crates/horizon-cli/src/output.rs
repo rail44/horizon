@@ -79,7 +79,8 @@ fn render_sessions(sessions: &Sessions, out: &mut impl Write) {
     }
 }
 
-/// Each extension on a line: its name, where it is from, its file.
+/// Each extension on a line: its name, where it is from, its file, and
+/// whether it is disabled.
 fn render_extensions(extensions: &Extensions, out: &mut impl Write) {
     if extensions.extensions.is_empty() {
         let _ = writeln!(out, "(no extensions)");
@@ -88,8 +89,15 @@ fn render_extensions(extensions: &Extensions, out: &mut impl Write) {
     for extension in &extensions.extensions {
         let _ = writeln!(
             out,
-            "{}  {}  {}",
-            extension.name, extension.source, extension.file
+            "{}  {}  {}{}",
+            extension.name,
+            extension.source,
+            extension.file,
+            if extension.enabled {
+                ""
+            } else {
+                "  (disabled)"
+            }
         );
     }
 }
@@ -146,20 +154,21 @@ mod tests {
     #[test]
     fn extensions_render_one_to_a_line_with_where_each_is_from() {
         use horizon_control::contract::ExtensionEntry;
-        let entry = |name: &str, source: &str, file: &str| ExtensionEntry {
+        let entry = |name: &str, source: &str, file: &str, enabled| ExtensionEntry {
             name: name.to_string(),
             source: source.to_string(),
             file: file.to_string(),
+            enabled,
         };
         let body = EnvelopeBody::Extensions(Extensions {
             extensions: vec![
-                entry("sessions", "temporary", "/work/sessions.wasm"),
-                entry("wiki", "own", "/app/wiki.wasm"),
+                entry("sessions", "temporary", "/work/sessions.wasm", true),
+                entry("wiki", "own", "/app/wiki.wasm", false),
             ],
         });
         assert_eq!(
             rendered(&body, false),
-            "sessions  temporary  /work/sessions.wasm\nwiki  own  /app/wiki.wasm\n"
+            "sessions  temporary  /work/sessions.wasm\nwiki  own  /app/wiki.wasm  (disabled)\n"
         );
         let none = EnvelopeBody::Extensions(Extensions { extensions: vec![] });
         assert_eq!(rendered(&none, false), "(no extensions)\n");

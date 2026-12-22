@@ -3,14 +3,17 @@
 //! extension's (the board, the Markdown view, the wiki and the theme
 //! settings are extensions the shell comes with; the agent's settings
 //! are a view of the extension that hosts its sessions); an extension
-//! that makes its pane on a file has the file found next.
+//! that makes its pane on a file has the file found next. The view that
+//! lists the extensions is the shell's own (`manage_extensions`).
 
 use horizon_components::PickerRow;
 use horizon_ui::El;
 use horizon_workspace::SessionKind;
 
+use super::manage_extensions::ExtensionsPlugin;
 use super::{Modal, Placement, Shell, picker, plugins};
 use crate::extension::Extension;
+use crate::plugin::Plugin;
 use std::sync::Arc;
 
 /// What a new pane shows.
@@ -18,6 +21,8 @@ enum Choice {
     Session(SessionKind),
     /// An extension's view of a pane, by its name.
     Extension(Arc<Extension>, &'static str),
+    /// The view that lists the extensions.
+    Extensions,
 }
 
 /// The views to choose from whose titles hold `query`.
@@ -49,6 +54,7 @@ fn matching(shell: Shell, query: &str) -> Vec<(String, Choice)> {
             choices.push((view.title.clone(), choice));
         }
     }
+    choices.push((ExtensionsPlugin::TITLE.to_string(), Choice::Extensions));
     choices.retain(|(title, ..)| picker::holds(query, title));
     choices
 }
@@ -71,6 +77,9 @@ pub(super) fn view(shell: Shell, placement: Placement) -> El {
         shell.set_modal.set(None);
         match choice {
             Choice::Session(kind) => shell.create(kind, placement),
+            Choice::Extensions => {
+                shell.create_plugin(plugins::pane::<ExtensionsPlugin>(()), placement);
+            }
             Choice::Extension(extension, view) if extension.file_asked_for(view).is_some() => {
                 shell.open(Modal::Finder(extension.name, view, placement));
             }

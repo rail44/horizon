@@ -176,6 +176,14 @@ pub struct ExtensionEntry {
     pub source: String,
     /// Its component's file.
     pub file: String,
+    /// Whether it runs: one the configuration disables is read only. (A
+    /// Horizon from before this was said runs every one.)
+    #[serde(default = "enabled")]
+    pub enabled: bool,
+}
+
+fn enabled() -> bool {
+    true
 }
 
 /// Reply to `Query { what: "workspace" }`: the workspace's tabs, panes and

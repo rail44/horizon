@@ -101,6 +101,7 @@ impl Shell {
                 if let Err(error) = kept.permits.permit(asked.extension, &asked.reach) {
                     eprintln!("horizon: a permission was not written: {error}");
                 }
+                self.set_permits_changed.update(|changed| *changed += 1);
                 Ok(())
             }
             false => Err(format!("{} was refused", asked.reach.named())),
@@ -121,6 +122,22 @@ impl Shell {
         kept.permit_asking.borrow_mut().extend(waiting);
         for answered in std::iter::once(asked).chain(now) {
             let _ = answered.answer.send(answer.clone());
+        }
+    }
+
+    /// Refuses what `extension` asks and its person has not answered: it is
+    /// being stopped.
+    pub(super) fn refuse_permits_of(&self, extension: &str) {
+        let kept = self.kept();
+        let (gone, stay) = (kept.permit_asking.take().into_iter())
+            .partition::<Vec<_>, _>(|asking| asking.extension == extension);
+        kept.permit_asking.borrow_mut().extend(stay);
+        let shown = |id| self.modal.get_untracked() == Some(Modal::Permit(id));
+        if gone.iter().any(|asking| shown(asking.id)) {
+            self.set_modal.set(None);
+        }
+        for asked in gone {
+            let _ = (asked.answer).send(Err(format!("`{extension}` is disabled")));
         }
     }
 
