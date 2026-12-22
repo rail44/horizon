@@ -256,6 +256,8 @@ pub fn view(was: String, directory: String, project: String, fresh: bool) -> (Ag
         files,
         takes_images,
         directory: shown_directory,
+        // (Nothing is shown before it starts.)
+        surface: Callback::new(|_| horizon_ui::el("div")),
         unstarted: true,
     };
     (view, showing)

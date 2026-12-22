@@ -27,6 +27,7 @@ impl super::horizon::ui::pane::Host for State {
         use super::horizon::ui::pane::Place as Said;
         let place = match place {
             Said::Beside => Place::Beside,
+            Said::Aside => Place::Aside,
             Said::Here => Place::Here,
             Said::NewTab => Place::NewTab,
         };

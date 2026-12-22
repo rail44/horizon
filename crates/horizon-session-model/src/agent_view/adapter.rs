@@ -26,10 +26,12 @@ use crate::agent_display::{
 };
 use crate::agent_model::{
     AgentFrameItem, AgentModel, BackgroundTerminal, MessageRole, Permission, PlanBody,
-    PlanItemStatus, SessionMessage, SessionPhase, Subagent, ToolCallIdentity, ToolCallStatus,
-    ToolOutcome, TurnEnd, TurnEndReason, TurnSpan, actionable_pending_approval_identities_in,
+    PlanItemStatus, SessionMessage, SessionPhase, Subagent, ToolCall, ToolCallIdentity,
+    ToolCallStatus, ToolOutcome, TurnEnd, TurnEndReason, TurnSpan,
+    actionable_pending_approval_identities_in,
 };
 use crate::title::clamped;
+use horizon_a2ui::tools;
 
 /// The display model, and the identity behind each approval id it carries.
 #[derive(Clone, Debug, PartialEq)]
@@ -417,9 +419,8 @@ fn span_units(
     for (index, item) in turn_items.iter().enumerate() {
         if let Some(burst) = bursts.iter().find(|burst| burst.start == index) {
             let key = span.start + burst.start;
-            if let Some((receipt, views)) =
-                receipt(key, &turn_items[burst.start..burst.end], ended, pending)
-            {
+            let burst = &turn_items[burst.start..burst.end];
+            if let Some((receipt, views)) = receipt(key, burst, ended, pending) {
                 match parts.last_mut() {
                     Some(TurnPart::Receipt(previous)) => {
                         receipt_views.extend(views);
@@ -430,6 +431,10 @@ fn span_units(
                         parts.push(TurnPart::Receipt(receipt));
                     }
                 }
+                started = true;
+            }
+            for call in burst.iter().filter_map(surface) {
+                parts.push(TurnPart::Surface(call.occurrence_id.clone()));
                 started = true;
             }
         }
@@ -451,8 +456,11 @@ fn span_units(
                         }));
                         started = false;
                     }
+                    // (A press of a surface's button is sent with what
+                    // it is to the agent, which is not for a person.)
+                    let text = horizon_a2ui::action::shown(&message.text);
                     before.push(Unit::User(Message {
-                        text: message.text.clone(),
+                        text: text.unwrap_or(&message.text).to_string(),
                         attachments: message.attachments.clone(),
                     }));
                 }
@@ -521,7 +529,10 @@ fn live(parts: &[TurnPart], thinking: bool, asked: Option<Approval>) -> Live {
         (parts.iter())
             .filter_map(|part| match part {
                 TurnPart::Receipt(receipt) => Some(&receipt.calls),
-                TurnPart::Text(_) | TurnPart::Images(_) | TurnPart::Notice(_) => None,
+                TurnPart::Text(_)
+                | TurnPart::Images(_)
+                | TurnPart::Surface(_)
+                | TurnPart::Notice(_) => None,
             })
             .flatten()
     };
@@ -584,6 +595,20 @@ fn notice(item: &AgentFrameItem) -> Option<Notice> {
 // Receipts and calls
 // ---------------------------------------------------------------------------
 
+/// The call `item` is, where it showed a surface: it is what it showed,
+/// not a line of a receipt.
+fn surface(item: &AgentFrameItem) -> Option<&ToolCall> {
+    let AgentFrameItem::ToolCall(call) = item else {
+        return None;
+    };
+    let showed = call.status == ToolCallStatus::Completed
+        && matches!(
+            tools::called(&call.tool_id, &call.input),
+            Some(tools::Called::Show(_))
+        );
+    showed.then_some(call)
+}
+
 /// One burst as a receipt, with the call views it was built from; `None`
 /// when it holds no call to show.
 fn receipt(
@@ -592,7 +617,8 @@ fn receipt(
     ended: Option<&TurnEnd>,
     pending: &[ToolCallIdentity],
 ) -> Option<(Receipt, Vec<ToolCallView>)> {
-    let views: Vec<ToolCallView> = build_tool_call_views(items);
+    let mut views: Vec<ToolCallView> = build_tool_call_views(items);
+    views.retain(|view| (items.get(view.request_index)).and_then(surface).is_none());
     if views.is_empty() {
         return None;
     }

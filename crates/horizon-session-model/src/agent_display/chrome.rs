@@ -66,11 +66,22 @@ pub const PLACEHOLDER_ENDED: &str = "This session has ended";
 pub const NOT_STARTED: &str = "A message starts a new session.";
 /// What opens a session of before in place of one not started.
 pub const OPEN_PAST: &str = "Open a past session";
+/// What opens a surface in a pane beside the conversation.
+pub const OPEN_IN_PANE: &str = "Open in a pane";
+/// A surface's pane while its session is asked for.
+pub const SURFACE_WAITING: &str = "Reading the session…";
+/// A surface's pane where its session has none of that name.
+pub const SURFACE_MISSING: &str = "The session shows this no longer.";
 pub const PLACEHOLDER_UNREACHABLE: &str = "Runtime unreachable";
 /// What follows the `Enter` key chip in the composer.
 pub const SEND_HINT: &str = "to send";
 pub const SESSION_ENDED: &str = "Session ended";
 pub const RUNTIME_UNREACHABLE: &str = "Runtime unreachable";
+
+/// What is left of a surface another took the place of.
+pub fn surface_replaced(title: &str) -> String {
+    format!("{title} · shown again below")
+}
 
 /// A receipt line's count of failed calls.
 pub fn failed_calls(count: usize) -> String {

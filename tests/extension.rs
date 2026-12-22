@@ -2345,6 +2345,28 @@ fn an_extensions_view_shown_beside_again_is_the_pane_it_has_there() {
     assert_eq!(opened.in_tab(named), 2);
 }
 
+/// Aside: beside, too, the keys staying in the view that asked; and the
+/// pane there is of that view shows what is shown aside next.
+#[test]
+fn an_extensions_view_shows_another_aside_and_keeps_the_keys() {
+    let (opened, named) = the_rows_view();
+    opened.run_views("show-words-aside");
+    opened.until("the words aside", || opened.text().contains("words aside"));
+    assert_eq!(opened.model(Workspace::cursor_pane_id), Some(named));
+    assert_eq!(opened.in_tab(named), 2);
+    opened.run_views("show-words-beside");
+    opened.until("the words beside", || {
+        opened.text().contains("words beside")
+    });
+    opened.back_to(named);
+    opened.run_views("show-words-aside");
+    opened.until("the words aside again", || {
+        opened.text().contains("words aside")
+    });
+    assert_eq!(opened.model(Workspace::cursor_pane_id), Some(named));
+    assert_eq!(opened.in_tab(named), 2);
+}
+
 #[test]
 fn an_extensions_view_shows_another_in_a_new_tab() {
     let (opened, named) = the_rows_view();

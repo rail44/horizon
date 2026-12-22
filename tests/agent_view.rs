@@ -3609,3 +3609,191 @@ fn paint_the_list_of_agents() {
     opened.settle();
     horizon_ui::testing::paint(&opened.app).write_ppm(out);
 }
+
+/// `calls` of the `ui` server's tools, in a file for the scripted agent.
+fn calls_in(directory: &Path, calls: serde_json::Value) -> String {
+    let path = directory.join(format!("calls-{}.json", uuid::Uuid::new_v4()));
+    std::fs::write(&path, calls.to_string()).unwrap();
+    path.to_string_lossy().into_owned()
+}
+
+/// A call that shows a form named `form` at `place`: a check box, what the
+/// data says, and a button that says `says` as the person's message.
+fn a_form(place: &str, says: &str) -> serde_json::Value {
+    serde_json::json!({ "tool": "show_ui", "arguments": {
+        "surface": "form", "title": "The form", "place": place,
+        "components": [
+            { "id": "root", "component": "Column", "children": ["dry", "said", "go"] },
+            { "id": "dry", "component": "CheckBox", "label": "Dry run",
+              "value": { "@path": "/dry" } },
+            { "id": "said", "component": "Text", "text": { "@path": "/said" } },
+            { "id": "go", "component": "Button", "child": "go-label", "action": {
+                "event": { "name": "go", "userMessage": says,
+                           "context": { "dry": { "@path": "/dry" } } } } },
+            { "id": "go-label", "component": "Text", "text": "Go on" },
+        ],
+        "data": { "dry": false, "said": "first said" },
+    } })
+}
+
+impl Opened {
+    /// The innermost elements that say `text` and nothing else.
+    fn saying(&self, text: &str) -> Vec<NodeId> {
+        let document = self.app.document();
+        let document = document.borrow();
+        let mut found = Vec::new();
+        let mut into = vec![document.root_element().id];
+        while let Some(id) = into.pop() {
+            let Some(node) = document.get_node(id) else {
+                continue;
+            };
+            let says = |id: NodeId| {
+                (document.get_node(id))
+                    .is_some_and(|node| node.is_element() && node.text_content().trim() == text)
+            };
+            if says(id) && !node.children.iter().any(|child| says(*child)) {
+                found.push(id);
+            }
+            into.extend(node.children.iter().rev().copied());
+        }
+        found
+    }
+
+    fn panes_in_the_tab(&self) -> usize {
+        self.shell
+            .model
+            .with_untracked(|model| model.tab_panes(model.cursor_pane_id().unwrap()).len())
+    }
+}
+
+/// What an agent shows is in its turn, outside the calls' line; what a
+/// person puts in goes with the press, as a message that does not show
+/// what it is to the agent; and an update changes it where it is.
+#[test]
+fn a_surface_is_in_its_turn_and_a_press_of_it_is_sent_as_a_message() {
+    let scratch = tempfile::tempdir().unwrap();
+    let log = scratch.path().join("requests");
+    let opened = open_given(
+        0,
+        horizon_config::RawConfig::default(),
+        &["--request-log", log.to_str().unwrap()],
+    );
+    let calls = serde_json::json!([a_form("conversation", "Go on with it")]);
+    opened.send(&format!("ui {}", calls_in(scratch.path(), calls)));
+    opened.until("the form", || opened.text().contains("first said"));
+    assert!(opened.text().contains("The form"));
+    assert!(opened.all("receipt").is_empty());
+    assert_eq!(opened.panes_in_the_tab(), 1);
+
+    opened.click(opened.saying("Dry run")[0]);
+    opened.settle();
+    opened.click(opened.saying("Go on")[0]);
+    opened.until("the message", || opened.text().contains("Go on with it"));
+    let messages = opened.all("user");
+    let message = {
+        let document = opened.app.document();
+        let document = document.borrow();
+        let last = document.get_node(*messages.last().unwrap()).unwrap();
+        last.text_content()
+    };
+    assert_eq!(message, "Go on with it\ndry: true");
+    let prompts = acp_requests(&log, "session/prompt");
+    let sent = prompts.last().unwrap().to_string();
+    assert!(sent.contains("a2ui-action"), "{sent}");
+    assert!(sent.contains("sourceComponentId"), "{sent}");
+
+    let update = serde_json::json!([{ "tool": "update_ui", "arguments": {
+        "surface": "form", "data": [{ "path": "/said", "value": "then said" }] } }]);
+    opened.send(&format!("ui {}", calls_in(scratch.path(), update)));
+    opened.until("the change", || opened.text().contains("then said"));
+    assert!(!opened.text().contains("first said"));
+}
+
+/// A press is not sent again until the turn it began is over.
+#[test]
+fn a_press_waits_for_its_answer() {
+    let scratch = tempfile::tempdir().unwrap();
+    let opened = open(0);
+    let calls = serde_json::json!([a_form("conversation", "ask")]);
+    opened.send(&format!("ui {}", calls_in(scratch.path(), calls)));
+    opened.until("the form", || opened.text().contains("first said"));
+    opened.click(opened.saying("Go on")[0]);
+    opened.until("the approval", || opened.text().contains("Approval needed"));
+    assert!(opened.text().contains("· sent"), "{}", opened.text());
+    opened.click(opened.field());
+    opened.press(NamedKey::Enter, Code::Enter, false);
+    opened.until("the answer", || !opened.text().contains("· sent"));
+}
+
+/// One the agent asks a pane for is beside its session, the keys staying
+/// there; the two are one surface; and shown again under its name, it is
+/// in the same pane, the one before left as a line.
+#[test]
+fn a_surface_for_a_pane_opens_beside_and_is_the_one_in_the_conversation() {
+    let scratch = tempfile::tempdir().unwrap();
+    let opened = open(0);
+    let session = opened.shell.model.with_untracked(Workspace::cursor_pane_id);
+    let calls = serde_json::json!([a_form("pane", "Go on with it")]);
+    opened.send(&format!("ui {}", calls_in(scratch.path(), calls)));
+    opened.until("both", || opened.saying("first said").len() == 2);
+    assert_eq!(opened.panes_in_the_tab(), 2);
+    assert_eq!(
+        opened.shell.model.with_untracked(Workspace::cursor_pane_id),
+        session
+    );
+    // What is put in one is in the other.
+    let marks = || horizon_ui::testing::find(&opened.app, root(&opened), "on").len();
+    assert_eq!(marks(), 0);
+    opened.click(opened.saying("Dry run")[1]);
+    opened.until("both marked", || marks() == 2);
+
+    let calls = serde_json::json!([a_form("pane", "Go on with it")]);
+    opened.send(&format!("ui {}", calls_in(scratch.path(), calls)));
+    opened.until("the one before replaced", || {
+        opened.text().contains("shown again below")
+    });
+    opened.settle();
+    assert_eq!(opened.saying("first said").len(), 2);
+    assert_eq!(opened.panes_in_the_tab(), 2);
+    assert_eq!(marks(), 0);
+}
+
+fn root(opened: &Opened) -> NodeId {
+    opened.app.document().borrow().root_element().id
+}
+
+/// A session resumed has what its agent showed, and opens no pane for it;
+/// its command does.
+#[test]
+fn a_resumed_session_shows_its_surfaces_and_opens_no_pane() {
+    let scratch = tempfile::tempdir().unwrap();
+    let update = serde_json::json!({ "tool": "update_ui", "arguments": {
+        "surface": "form", "data": [{ "path": "/said", "value": "then said" }] } });
+    let calls = calls_in(
+        scratch.path(),
+        serde_json::json!([a_form("pane", "Go on with it"), update]),
+    );
+    let session = SessionId::new();
+    let mut agents = horizon::agent_program::AgentProgram::own(scripted());
+    *args_of(&mut agents) = [
+        "--session",
+        &session.as_uuid().to_string(),
+        "--shown",
+        &calls,
+    ]
+    .map(String::from)
+    .to_vec();
+    let mut model = Workspace::mvp();
+    model.register_detached_session(horizon_workspace::SessionKind::hosted("agent"), session);
+    model.show_session(session);
+    let opened = open_shell_with(agents, model);
+    opened.until("the surface", || opened.text().contains("then said"));
+    opened.settle();
+    let panes = opened.panes_in_the_tab();
+    assert_eq!(opened.saying("then said").len(), 1);
+    opened.until("the command", || {
+        opened.shell.execute_plugin("open-surface")
+    });
+    opened.until("the pane", || opened.saying("then said").len() == 2);
+    assert_eq!(opened.panes_in_the_tab(), panes + 1);
+}

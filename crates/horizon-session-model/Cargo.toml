@@ -13,6 +13,8 @@ publish = false
 agent-client-protocol-schema = { version = "=1.25.0", default-features = false, features = ["unstable_protocol_v2", "unstable_session_fork", "unstable_session_cursors", "unstable_session_options"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+# A call that shows a surface is a part of its turn (`docs/a2ui-design.md`).
+horizon-a2ui = { path = "../horizon-a2ui" }
 
 [dev-dependencies]
 ephyra = "0.0.1"

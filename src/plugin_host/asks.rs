@@ -332,6 +332,9 @@ pub enum Place {
     /// Beside the asking view: in the pane its tab has of the view shown,
     /// made again on the state, else in a split of its pane.
     Beside,
+    /// As [`Place::Beside`], the keys staying where they are; nowhere,
+    /// when the asking view's pane is not one shown now.
+    Aside,
     /// In the asking view's place.
     Here,
     NewTab,

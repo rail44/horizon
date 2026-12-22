@@ -361,6 +361,10 @@ interface pane {
         /// Beside the asking view: in the pane its tab has of the view
         /// shown, made again on the state, else in a split of its pane.
         beside,
+        /// As `beside`, the keys staying where they are; nowhere, when no
+        /// pane shows the asking view now: for what was not asked for by
+        /// the person at the keys.
+        aside,
         /// In the asking view's place.
         here,
         /// In a new tab.

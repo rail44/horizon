@@ -173,8 +173,9 @@ pub use bindings::horizon::ui::pane::Place;
 /// Shows the plugin's view `state` is the state of, on it, where `place`
 /// says: beside the view this is the work of (`Place::Beside`) -- in the
 /// pane its tab has of that view, made again on `state`, else in a split
-/// of its pane -- in its place (`Place::Here`), or in a new tab. Work of
-/// no view's (a handler, a job) is the work of the pane the keys are in.
+/// of its pane -- in its place (`Place::Here`), or in a new tab. It takes
+/// the keys, but with `Place::Aside`: beside, too, where the view this is
+/// the work of is shown now, and nowhere else. Work of no view's (a handler, a job) is the work of the pane the keys are in.
 pub fn show<S: Shown>(state: &S, place: Place) {
     let mut written = String::new();
     state.wave(&mut written);

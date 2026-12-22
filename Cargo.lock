@@ -2328,6 +2328,7 @@ dependencies = [
  "base64 0.23.1",
  "bzip2",
  "flate2",
+ "horizon-a2ui",
  "horizon-components",
  "horizon-session-model",
  "horizon-ui",
@@ -2562,6 +2563,7 @@ version = "0.1.0"
 dependencies = [
  "agent-client-protocol-schema",
  "ephyra",
+ "horizon-a2ui",
  "serde",
  "serde_json",
  "uuid",

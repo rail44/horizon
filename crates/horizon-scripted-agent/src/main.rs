@@ -40,6 +40,9 @@
 //! - `links <text>`: it sends tool output and a Markdown reply with URLs;
 //! - `picture <path>`: a tool call produces the PNG in the file at that
 //!   path, and the reply says it between two lines of text;
+//! - `ui <path>`: it makes the calls the file at the path has, a JSON array
+//!   of `{"tool", "arguments"}` of the server `ui`'s tools, and says
+//!   `shown`;
 //! - `judged`: it runs two commands, each judged by a call of the agent's
 //!   own (`think`), then warns of something (a notice), runs a third, whose
 //!   judge fails, and says `ran them`;
@@ -52,7 +55,8 @@
 //!   titled `look around`) that the client can stop (`session/cancel` on
 //!   the child), and says `stopped child-1` once it is stopped.
 //!
-//! With `--request-log <path>`, it appends the requests it receives to the
+//! With `--shown <path>`, its history ends with a turn that made the calls
+//! the file has, as `ui` makes them. With `--request-log <path>`, it appends the requests it receives to the
 //! file, one JSON message per line. With `--lists-unless <path>`, it
 //! refuses to list its sessions while there is a file at the path. With
 //! `--slow-resume <ms>`, it waits that long before answering
@@ -177,6 +181,31 @@ fn history(session: &v2::SessionId) {
     for at in 1..=turns {
         turn(session, &format!("question {at}"), &format!("answer {at}"));
     }
+    if let Some(path) = argument("--shown") {
+        surfaces(session, "show it", &path);
+    }
+}
+
+/// A turn that makes the calls of the server `ui` the file at `path` has.
+fn surfaces(session: &v2::SessionId, asked: &str, path: &str) {
+    let calls = std::fs::read(path).expect("the calls");
+    let calls: Vec<Value> = serde_json::from_slice(&calls).expect("a JSON array");
+    user(session, asked);
+    running(session);
+    for call in calls {
+        let tool = call["tool"].as_str().expect("a tool");
+        let (id, name) = (fresh(), format!("mcp__ui__{tool}"));
+        let started = v2::ToolCallUpdate::new(id.clone())
+            .name(name.clone())
+            .title(name)
+            .raw_input(call["arguments"].clone())
+            .status(v2::ToolCallStatus::InProgress);
+        update(session, v2::SessionUpdate::ToolCallUpdate(started));
+        let done = v2::ToolCallUpdate::new(id).status(v2::ToolCallStatus::Completed);
+        update(session, v2::SessionUpdate::ToolCallUpdate(done));
+    }
+    agent(session, "shown");
+    idle(session);
 }
 
 /// The commands a session offers.
@@ -709,6 +738,8 @@ fn main() {
                     );
                     agent(&session, "planned");
                     idle(&session);
+                } else if let Some(path) = text.strip_prefix("ui ") {
+                    surfaces(&session, &text, path);
                 } else if text == "judged" {
                     user(&session, &text);
                     running(&session);

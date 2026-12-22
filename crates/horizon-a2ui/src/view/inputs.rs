@@ -3,6 +3,9 @@
 
 use horizon_components::{Field, Prompt, Range, Rows, Slider};
 
+use horizon_ui::blitz_traits::events::DomEventData;
+use keyboard_types::{Key as Pressed, NamedKey};
+
 use super::*;
 use crate::evaluate;
 use crate::format::Moment;
@@ -87,6 +90,16 @@ impl Draw {
         let typing = input.has_focus();
         el("div")
             .class(styles::BOX)
+            // (Enter is the field's, where what is around the surface has a
+            // use for it too.)
+            .on("keydown", |event| {
+                let DomEventData::KeyDown(key) = &event.data else {
+                    return;
+                };
+                if key.key == Pressed::Named(NamedKey::Enter) {
+                    horizon_ui::stop_propagation();
+                }
+            })
             .class(move || typing.get().then_some(styles::TYPING))
             .child(field)
     }

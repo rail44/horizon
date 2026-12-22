@@ -32,6 +32,7 @@ use serde_json::{Value, json};
 
 use crate::rpc::{self, Connection, Incoming};
 use crate::summary::Summary;
+use crate::surfaces::Surfaces;
 use crate::wait::{Changes, Doing};
 
 thread_local! {
@@ -518,6 +519,7 @@ pub async fn start(start: Start) -> Result<Rc<Session>, String> {
     session.update(v2::SessionUpdate::ConfigOptionUpdate(options));
     session.offered(response.available_commands);
     adopt(&session);
+    session.surfaces.follow();
     if let Some(left) = left {
         session.warn(left);
     }
@@ -656,6 +658,7 @@ async fn resume_on(
                 session.update(v2::SessionUpdate::ConfigOptionUpdate(options));
                 session.offered(answer.available_commands);
             }
+            session.surfaces.follow();
             if let Some(left) = left {
                 session.warn(left);
             }
@@ -738,6 +741,8 @@ pub struct Session {
     /// How many hold it.
     pub holders: Cell<usize>,
     pub ended: Cell<bool>,
+    /// What its agent showed.
+    pub surfaces: Surfaces,
 }
 
 impl Session {
@@ -758,6 +763,7 @@ impl Session {
             held: RefCell::default(),
             holders: Cell::new(0),
             ended: Cell::new(false),
+            surfaces: Surfaces::new(),
         })
     }
 
@@ -769,7 +775,24 @@ impl Session {
 
     fn update(&self, update: v2::SessionUpdate) {
         let message = json!({ "method": "session/update", "params": { "update": update } });
-        self.event(AgentEvent::Update(Box::new(update)), message);
+        let call = match &update {
+            v2::SessionUpdate::ToolCallUpdate(call) => Some(call.tool_call_id.to_string()),
+            _ => None,
+        };
+        let is_state = matches!(update, v2::SessionUpdate::StateUpdate(_));
+        self.log.borrow_mut().push(message.to_string());
+        self.model
+            .borrow_mut()
+            .apply(AgentEvent::Update(Box::new(update)));
+        // (Before whoever follows the session is told: a turn drawn has the
+        // surfaces its calls showed.)
+        if let Some(call) = call {
+            self.surfaces.called(&call, &self.model.borrow());
+        }
+        if is_state {
+            self.surfaces.rested(&self.model.borrow());
+        }
+        self.changes.moved();
     }
 
     /// The commands an answer to `session/new` or `session/resume` says
@@ -1061,7 +1084,8 @@ impl Session {
         sent.map(|_| ())
     }
 
-    fn notice(&self, message: String) {
+    /// Says in the session what went wrong.
+    pub fn notice(&self, message: String) {
         let notice = v2::Notice::new(v2::NoticeSeverity::Error, message);
         self.update(v2::SessionUpdate::Notice(notice));
     }

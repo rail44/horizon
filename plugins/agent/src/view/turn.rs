@@ -186,6 +186,13 @@ pub(super) fn turn_card(turn: Accessor<Turn>, state: Agent, opened: Opened) -> E
                     },
                     move |receipt| receipt_block(receipt, opened),
                 )),
+                TurnPart::Surface(_) => el("div").children(built(
+                    move || match part() {
+                        TurnPart::Surface(call) => Some(call),
+                        _ => None,
+                    },
+                    move |call| state.surface.run(call),
+                )),
                 TurnPart::Notice(_) => el("div").children(built(
                     move || match part() {
                         TurnPart::Notice(notice) => Some(notice),

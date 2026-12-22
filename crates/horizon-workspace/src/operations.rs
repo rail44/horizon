@@ -376,6 +376,12 @@ impl Workspace {
         ))
     }
 
+    /// Puts a view beside `pane`, the keys staying where they are.
+    pub fn put_view_aside(&mut self, pane: PaneId, plugin: PluginPane) -> PaneId {
+        let target = Some(NodeKey::Pane(pane));
+        self.split_node(target, Content::View(plugin), false, Side::Right)
+    }
+
     /// Puts a detached `session_id` in a pane: beside the active pane of
     /// the shown tab of the group that last had focus -- not beside the
     /// focused pane, which may be under no group, the list of sessions it

@@ -29,6 +29,8 @@ mod rpc;
 #[cfg(target_family = "wasm")]
 mod shown;
 #[cfg(target_family = "wasm")]
+mod surfaces;
+#[cfg(target_family = "wasm")]
 mod unstarted;
 #[cfg(target_family = "wasm")]
 mod view;
@@ -587,7 +589,8 @@ mod agent {
                 };
                 let (approving, denying, cancelling) =
                     (showing.clone(), showing.clone(), showing.clone());
-                let (models, efforts, others) = (showing.clone(), showing.clone(), showing);
+                let (models, efforts, others) = (showing.clone(), showing.clone(), showing.clone());
+                let surfaces = showing;
                 let ask = view.ask;
                 let mut commands = vec![
                     Command::new(
@@ -628,6 +631,21 @@ mod agent {
                          approval mode.",
                     ),
                 ];
+                if started {
+                    commands.push(
+                        Command::new("open-surface", "Open the Last Surface Beside", move || {
+                            if let Some(held) = surfaces.session.borrow().as_ref()
+                                && let Some(name) = held.session().surfaces.last()
+                            {
+                                crate::surfaces::open_beside(&held.session().id, &name);
+                            }
+                        })
+                        .description(
+                            "Open what the agent showed last, a form or a table, in a pane \
+                             beside this one.",
+                        ),
+                    );
+                }
                 if !started {
                     commands.push(
                         Command::new("open-past-session", "Open a Past Session…", move || {
@@ -652,6 +670,31 @@ mod agent {
             let held = showing.session.borrow();
             if let (Some(session), Some(identity)) = (held.as_ref(), pending.first()) {
                 answer(session, &identity.occurrence_id);
+            }
+        }
+    }
+
+    /// A surface an agent showed, in a pane of its own.
+    #[view(pane, title = "Surface")]
+    pub mod surface {
+        use horizon_ui::{Accessor, Component, El};
+
+        /// What a pane keeps: the session, by the workspace's id of it,
+        /// and what its agent knows the surface by.
+        #[derive(Clone)]
+        pub struct State {
+            pub session: String,
+            pub surface: String,
+        }
+
+        pub struct SurfaceView {
+            pub state: Accessor<State>,
+        }
+
+        impl Component for SurfaceView {
+            fn view(self) -> El {
+                let State { session, surface } = self.state.get_untracked();
+                crate::surfaces::pane(session, surface)
             }
         }
     }

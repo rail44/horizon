@@ -20,6 +20,8 @@ horizon-session-model = { path = "../../crates/horizon-session-model" }
 horizon-ui = { path = "../../crates/horizon-ui" }
 horizon-components = { path = "../../crates/horizon-components" }
 keyboard-types = "0.8"
+# The surfaces an agent shows (`docs/a2ui-design.md`).
+horizon-a2ui = { path = "../../crates/horizon-a2ui", features = ["view"] }
 # ACP's types, the same as the session model's.
 agent-client-protocol-schema = { version = "=1.25.0", default-features = false, features = ["unstable_protocol_v2", "unstable_session_fork", "unstable_session_cursors", "unstable_session_options"] }
 # A pasted image's bytes as ACP carries them, and as an `img` draws them.

@@ -371,9 +371,10 @@ fn pressable(element: El, said: &'static str, does: impl Fn() + Clone + 'static)
         .attr("tabindex", "0")
         .on("click", move |_| {
             horizon_ui::stop_propagation();
+            // (A press, and a click, leave the keys where they were.)
+            prevent_default();
             does();
         })
-        // (A press leaves the keys where they were.)
         .on("pointerdown", |_| prevent_default())
         .keys(vec![
             Key::group("enter", said)

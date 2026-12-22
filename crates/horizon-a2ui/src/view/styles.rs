@@ -5,6 +5,8 @@ horizon_ui::css_module! {"
     .surface * { box-sizing: border-box; }
     .row, .column { display: flex; gap: var(--u8); min-width: 0; }
     .column { flex-direction: column; }
+    /* (What is as wide as it needs is no wider than there is room for.) */
+    .column > *, .list > * { max-width: 100%; }
     .row > *, .column > * { min-width: 0; }
     .row.wraps { flex-wrap: wrap; }
     .list { display: flex; flex-direction: column; gap: var(--u4); min-width: 0; }

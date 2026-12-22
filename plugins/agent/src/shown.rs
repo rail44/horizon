@@ -183,6 +183,13 @@ pub fn live(id: String) -> (AgentView, Showing) {
             Asked::OpenPast => {}
         }
     });
+    let surfaces = session.clone();
+    let surface = Callback::new(move |call: String| match surfaces.borrow().as_ref() {
+        Some(held) => crate::surfaces::in_conversation(held.session(), &call),
+        None => horizon_ui::el("div"),
+    });
+    // (What a task shows is the work of this view's only under its owner.)
+    let owner = horizon_ui::Owner::current();
     horizon_ui::guest::spawn(async move {
         let held =
             match Held::resume(id.clone()).await {
@@ -211,6 +218,9 @@ pub fn live(id: String) -> (AgentView, Showing) {
         // (Read as the session itself: a stream of this extension's own
         // would be written and read in one instance, which wasmtime does
         // not do for strings.)
+        // (What was to be shown beside the session while no pane showed it
+        // is not, now.)
+        let _ = read.surfaces.take_aside();
         let mut seen = 0;
         let mut settled = SettledUnits::default();
         // The units last handed to the view.
@@ -249,6 +259,9 @@ pub fn live(id: String) -> (AgentView, Showing) {
                 set_shown.set(Some(transcript));
                 horizon_ui::relayout();
             }
+            if let (Some(name), Some(owner)) = (read.surfaces.take_aside(), &owner) {
+                owner.with(|| crate::surfaces::open_aside(&read.id, &name));
+            }
             read.changes.past(now).await;
         }
     });
@@ -258,6 +271,7 @@ pub fn live(id: String) -> (AgentView, Showing) {
         files,
         takes_images,
         directory,
+        surface,
         unstarted: false,
     };
     (view, showing)

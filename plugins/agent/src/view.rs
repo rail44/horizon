@@ -151,6 +151,8 @@ struct Agent {
     /// leading `/`, until Escape puts them away (`docs/agent-pane-design.md`).
     offered: Accessor<Vec<SlashCommand>>,
     ask: Callback<Asked>,
+    /// What the call of an occurrence id showed.
+    surface: Callback<String, El>,
     /// The column, and the composer's field: what takes the focus when the
     /// view is given it.
     column: El,
@@ -166,6 +168,7 @@ impl Agent {
         ask: Callback<Asked>,
         listed: Accessor<Files>,
         directory: Accessor<Option<String>>,
+        surface: Callback<String, El>,
     ) -> Self {
         // What the view reads of the session: each tells its readers only of
         // a change of its own.
@@ -241,6 +244,7 @@ impl Agent {
             directory,
             offered,
             ask,
+            surface,
             column: el("div").class(styles::COLUMN),
             field: el("textarea"),
         }
@@ -360,6 +364,8 @@ pub struct AgentView {
     pub takes_images: Accessor<bool>,
     /// The directory the session works in, once it is known.
     pub directory: Accessor<Option<String>>,
+    /// Draws the surface the call of an occurrence id showed.
+    pub surface: Callback<String, El>,
     /// Whether the session is not started: its column says so, and offers
     /// a session of before in its place ([`Asked::OpenPast`]).
     pub unstarted: bool,
@@ -440,9 +446,10 @@ fn build(view: AgentView) -> El {
         files: listed,
         takes_images,
         directory,
+        surface,
         unstarted,
     } = view;
-    let state = Agent::new(shown, ask, listed, directory);
+    let state = Agent::new(shown, ask, listed, directory, surface);
     // The view is made before the field: Escape in the field comes out to
     // it again.
     let element = el("div").attr("tabindex", "0");

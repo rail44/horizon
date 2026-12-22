@@ -1234,7 +1234,8 @@ impl Shell {
     /// state, where it says of the pane `from` (else of the cursor's):
     /// beside it, in the pane its tab has of that view, made again on the
     /// state, else in a split of it; in its place; or in a new tab. The
-    /// view shown takes the focus.
+    /// view shown takes the focus, but for one shown aside: that is beside
+    /// a pane shown now, or not at all.
     pub(super) fn show_view(
         &self,
         extension: &Arc<crate::extension::Extension>,
@@ -1258,6 +1259,12 @@ impl Shell {
                 false => serde_json::Value::Null,
             },
         };
+        if show.place == Place::Aside {
+            if let Some(from) = from {
+                self.show_aside(from, made);
+            }
+            return;
+        }
         let from = from.or_else(|| self.model.with_untracked(Workspace::cursor_pane_id));
         // The pane made again on the state, if one is. (One that shows
         // that already is only given the keys.)
@@ -1289,6 +1296,37 @@ impl Shell {
             self.remake_pane(again);
         }
         self.focus_active();
+    }
+
+    /// Shows `made` beside `from`, where that is a pane shown now, and
+    /// leaves the focus where it is: in the pane its tab has of that view,
+    /// made again, else in a split of it.
+    fn show_aside(&self, from: PaneId, made: horizon_workspace::PluginPane) {
+        let is_shown = (self.model)
+            .with_untracked(|model| (model.visible_panes().iter()).any(|pane| pane.id == from));
+        if !is_shown {
+            return;
+        }
+        let Some(again) = self.tab_plugin_pane(from, &made.name) else {
+            self.model_changed(|model| _ = model.put_view_aside(from, made));
+            return;
+        };
+        let (same, has_keys) = (self.model).with_untracked(|model| {
+            (
+                model.pane_plugin(again) == Some(&made),
+                model.is_active_pane(again),
+            )
+        });
+        if same {
+            return;
+        }
+        self.model_changed(|model| _ = model.set_pane_plugin(again, made));
+        self.remake_pane(again);
+        // (The view that had the keys is gone: the one in its place has
+        // them.)
+        if has_keys {
+            self.focus_active();
+        }
     }
 
     /// Goes to a session's pane, or puts a session no pane shows in one

@@ -114,6 +114,9 @@ pub enum TurnPart {
     /// Images the agent said, each as a URL an `img` draws.
     Images(Vec<std::sync::Arc<str>>),
     Receipt(Receipt),
+    /// A surface the agent showed (`horizon_a2ui`), by the occurrence id
+    /// of the call that did.
+    Surface(String),
     /// A line from the system, where it came in the turn.
     Notice(Notice),
 }

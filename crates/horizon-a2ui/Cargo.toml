@@ -12,7 +12,7 @@ license = "MIT"
 [features]
 # The surface as elements: what an extension draws. The MCP server only
 # reads what it is given.
-view = ["dep:horizon-ui", "dep:horizon-components"]
+view = ["dep:horizon-ui", "dep:horizon-components", "dep:keyboard-types"]
 
 [dependencies]
 serde_json = "1.0"
@@ -22,6 +22,7 @@ fancy-regex = "0.21"
 unicode-ident = "1.0"
 horizon-ui = { path = "../horizon-ui", optional = true }
 horizon-components = { path = "../horizon-components", optional = true }
+keyboard-types = { version = "0.8", optional = true }
 
 [dev-dependencies]
 # Its own drawing, which only an extension turns on: its tests are of it

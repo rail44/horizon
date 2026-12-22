@@ -125,6 +125,9 @@ mod fixture {
                         Command::new("show-words-beside", "Show Words Beside", || {
                             show_words("beside", Place::Beside)
                         }),
+                        Command::new("show-words-aside", "Show Words Aside", || {
+                            show_words("aside", Place::Aside)
+                        }),
                         Command::new("show-words-here", "Show Words Here", || {
                             show_words("here", Place::Here)
                         }),
