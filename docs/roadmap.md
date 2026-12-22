@@ -132,6 +132,7 @@ Agent:
 [the agent as an extension](agent-as-extension-design.md),
 [sessions on demand](agent-sessions-on-demand-design.md),
 [the pane's input](agent-pane-design.md),
+[the views it writes](a2ui-design.md),
 [the sandbox](sandbox-runtime-design.md),
 [providers](provider-configuration.md).
 

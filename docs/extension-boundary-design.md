@@ -115,10 +115,11 @@ What an extension runs apart from its views is a job it starts itself;
 it does not call itself through the shell.
 
 **What a view asks of the workspace is the host's to lend**, as opening
-a URL is: `guest::show(state, Place::Beside | Here | NewTab)` shows a
+a URL is: `guest::show(state, Place::Beside | Aside | Here | NewTab)` shows a
 view of the extension's on `state` (the view `state` is of) -- beside,
 in the pane the tab has of that view or else a split, in place of the
-asking pane's view, or in a new tab. A view over the workspace stays
+asking pane's view, or in a new tab. It takes the keys, but aside:
+beside, too, and only where the asking pane is shown now. A view over the workspace stays
 what a view opens with the values it has (`guest::modal`): it is not
 declared, as nothing would make it again.
 
