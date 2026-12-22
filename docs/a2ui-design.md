@@ -16,7 +16,9 @@ Horizon draws it with its own components. Nothing an agent sends is run.
    data that change).
 2. The view is the call's arguments. The server checks them and answers
    what is wrong and where, so the agent puts it right in the same turn.
-   It draws nothing.
+   It draws nothing. What was shown it knows for as long as it runs: in a
+   session resumed, an update of a surface shown before is refused, and
+   the agent told to show it again.
 3. The agent extension reads the same call from the session's updates
    (`tool_call_update`'s `rawInput`), and draws a completed one. A
    session resumed replays its calls, so its views are there again.
