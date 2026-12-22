@@ -15,6 +15,7 @@ members = [
     "crates/horizon-config",
     "crates/horizon-workspace",
     "crates/horizon-markdown",
+    "crates/horizon-a2ui",
     "crates/horizon-board",
     "crates/horizon-wiki",
     "crates/horizon-flow",
@@ -119,6 +120,7 @@ pulldown-cmark = "0.13"
 horizon-theme-css = { path = "crates/horizon-theme-css" }
 horizon-config = { path = "crates/horizon-config" }
 horizon-cli = { path = "crates/horizon-cli" }
+horizon-a2ui = { path = "crates/horizon-a2ui" }
 horizon-control = { path = "crates/horizon-control" }
 horizon-wire = { path = "crates/horizon-wire" }
 horizon-theme = { path = "crates/horizon-theme" }

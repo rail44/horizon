@@ -1,0 +1,37 @@
+# A2UI (https://a2ui.org), v1.0: the views an agent writes as data. What a
+# surface is and how it changes, what its bindings and functions come to,
+# the components there are, and what is refused of what an agent wrote --
+# the same for the MCP server an agent calls (`horizon mcp ui`) and for the
+# agent extension, which draws it (`view`).
+[package]
+name = "horizon-a2ui"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[features]
+# The surface as elements: what an extension draws. The MCP server only
+# reads what it is given.
+view = ["dep:horizon-ui", "dep:horizon-components"]
+
+[dependencies]
+serde_json = "1.0"
+# The patterns of the `regex` function, which have lookahead.
+fancy-regex = "0.21"
+# What a name in a `formatString` template is made of (UAX 31).
+unicode-ident = "1.0"
+horizon-ui = { path = "../horizon-ui", optional = true }
+horizon-components = { path = "../horizon-components", optional = true }
+
+[dev-dependencies]
+# Its own drawing, which only an extension turns on: its tests are of it
+# too, painted with no window and no GPU.
+horizon-a2ui = { path = ".", features = ["view"] }
+horizon-ui = { path = "../horizon-ui", features = ["paint"] }
+horizon-theme-css = { path = "../horizon-theme-css" }
+keyboard-types = "0.8"
+# A2UI's own conformance suites are YAML (`tests/conformance`).
+serde_yaml_ng = "0.10"
+
+[lints]
+workspace = true

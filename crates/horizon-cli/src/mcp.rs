@@ -1,7 +1,8 @@
-//! `horizon mcp board --dir <dir>`, `horizon mcp wiki --dir <dir>` and
-//! `horizon mcp flows --dir <dir>`: the board, or the wiki, of the project
-//! `dir` is in, or the flows to start there, as an MCP server over
-//! standard input and output, for an agent session a client names it for
+//! `horizon mcp board --dir <dir>`, `horizon mcp wiki --dir <dir>`,
+//! `horizon mcp flows --dir <dir>` and `horizon mcp ui --dir <dir>`: the
+//! board, or the wiki, of the project `dir` is in, the flows to start
+//! there, or the surfaces an agent shows, as an MCP server over standard
+//! input and output, for an agent session a client names it for
 //! (`docs/agent-sessions-on-demand-design.md`). `horizon mcp flows` takes
 //! a `--token <token>` too, what the agent extension knows the session by:
 //! a flow started tells that session how it goes. A board comment's author
@@ -10,7 +11,7 @@
 
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use horizon_board::Store;
 use rmcp::model::{
@@ -22,7 +23,7 @@ use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
 use serde_json::Value;
 
-const USAGE: &str = "usage: horizon mcp board|wiki --dir <dir>\n\
+const USAGE: &str = "usage: horizon mcp board|wiki|ui --dir <dir>\n\
        horizon mcp flows --dir <dir> [--token <token>]";
 
 /// Runs `horizon mcp ...` when `args` names it; `None` otherwise.
@@ -59,6 +60,7 @@ pub fn try_run(args: &[String], stderr: &mut impl Write) -> Option<u8> {
             },
             stderr,
         )),
+        horizon_a2ui::tools::SERVER => Some(serve(UiServer::default(), stderr)),
         "wiki" => {
             let store = horizon_wiki::Store::for_dir(&dir);
             // Where its threads' agent sessions are to work.
@@ -232,6 +234,55 @@ impl ServerHandler for FlowsServer {
     }
 }
 
+/// The surfaces an agent's session shows a person
+/// (`docs/a2ui-design.md`). It only checks them: the agent extension draws
+/// each from the call the session's record has.
+#[derive(Default)]
+struct UiServer {
+    shown: Mutex<horizon_a2ui::tools::Server>,
+}
+
+impl ServerHandler for UiServer {
+    fn get_info(&self) -> InitializeResult {
+        server_info("horizon-ui")
+    }
+
+    async fn list_tools(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
+        let tools = (horizon_a2ui::tools::tools().into_iter())
+            .map(|tool| {
+                // (Nothing but what a person sees changes, so no client
+                // need ask one whether to.)
+                Tool::new(
+                    tool.name,
+                    tool.description,
+                    Arc::new(object(tool.input_schema)),
+                )
+                .with_title(tool.title)
+                .annotate(ToolAnnotations::new().read_only(true))
+            })
+            .collect();
+        Ok(ListToolsResult::with_all_items(tools))
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let input = request.arguments.map(Value::Object).unwrap_or(Value::Null);
+        let mut shown = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
+        let result = shown.call(&request.name, &input).map(Value::String);
+        Ok(answered(result, |said| {
+            let said = said.as_str().unwrap_or_default();
+            CallToolResult::success(vec![ContentBlock::text(said)])
+        }))
+    }
+}
+
 struct BoardServer {
     store: Option<Store>,
     author: String,
@@ -365,6 +416,45 @@ mod tests {
         assert_eq!(result.is_error, Some(true));
         let said = &result.content[0].as_text().unwrap().text;
         assert!(said.contains("none answers at"), "{said}");
+    }
+
+    /// A surface shown and then changed, over MCP; one that is wrong is
+    /// answered with what is wrong, as the call's error.
+    #[tokio::test]
+    async fn an_agent_shows_a_surface_and_is_told_what_is_wrong_with_one() {
+        let (client_side, server_side) = tokio::io::duplex(1 << 16);
+        tokio::spawn(async move {
+            let running = UiServer::default().serve(server_side).await.unwrap();
+            let _ = running.waiting().await;
+        });
+        let client = ().serve(client_side).await.unwrap();
+        let tools = client.list_all_tools().await.unwrap();
+        assert_eq!(tools.len(), 2);
+        assert!(tools.iter().all(|tool| {
+            (tool.annotations.as_ref()).is_some_and(|hints| hints.read_only_hint == Some(true))
+        }));
+        let call = async |tool: &'static str, arguments: Value| {
+            let Value::Object(arguments) = arguments else {
+                unreachable!()
+            };
+            let call = CallToolRequestParams::new(tool).with_arguments(arguments);
+            let result = client.call_tool(call).await.unwrap();
+            let said = result.content[0].as_text().unwrap().text.clone();
+            (result.is_error, said)
+        };
+        let text = |component: &str| {
+            serde_json::json!({ "surface": "s", "components": [
+                { "id": "root", "component": component, "text": { "@path": "/said" } }] })
+        };
+        let (failed, said) = call("show_ui", text("Txt")).await;
+        assert_eq!(failed, Some(true));
+        assert!(said.contains("Txt"), "{said}");
+        let change = serde_json::json!({ "surface": "s", "data": [
+            { "path": "/said", "value": "Hello" }] });
+        assert_eq!(call("update_ui", change.clone()).await.0, Some(true));
+        assert_eq!(call("show_ui", text("Text")).await.0, Some(false));
+        let (failed, said) = call("update_ui", change).await;
+        assert_eq!(failed, Some(false), "{said}");
     }
 
     /// Outside a git repository there is no board: the server still serves,
