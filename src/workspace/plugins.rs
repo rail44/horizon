@@ -24,6 +24,7 @@ use horizon_workspace::{PaneId, PluginPane};
 
 use super::Shell;
 use super::instances::Hold;
+use super::manage_extensions::{self, ExtensionsPlugin};
 use crate::background::Background;
 use crate::extension::Extension;
 use crate::plugin::{Given, Plugin};
@@ -139,6 +140,12 @@ impl Shell {
                     wake: kept.wake.clone(),
                 }
                 .view();
+                let (plugin, title) = Shown::built_in(root);
+                self.keeps_in_model(pane, shown, title, Accessor::value(shown.state.clone()));
+                Some((root, plugin))
+            }
+            ExtensionsPlugin::NAME => {
+                let root = manage_extensions::view(*self);
                 let (plugin, title) = Shown::built_in(root);
                 self.keeps_in_model(pane, shown, title, Accessor::value(shown.state.clone()));
                 Some((root, plugin))
@@ -346,7 +353,11 @@ impl Shell {
 }
 
 /// The names of the plugins this shell has of its own.
-pub(super) const NAMES: [&str; 2] = [TerminalPlugin::NAME, PreviewPlugin::NAME];
+pub(super) const NAMES: [&str; 3] = [
+    TerminalPlugin::NAME,
+    PreviewPlugin::NAME,
+    ExtensionsPlugin::NAME,
+];
 
 /// The pane the view plugin `name` of this shell's own makes from what
 /// was `given` for it; `None` when no such plugin has the name (a
@@ -357,6 +368,7 @@ pub(super) fn created(name: &str, given: Given) -> Option<Result<PluginPane, Str
     }
     Some(match name {
         PreviewPlugin::NAME => made::<PreviewPlugin>(given),
+        ExtensionsPlugin::NAME => made::<ExtensionsPlugin>(given),
         _ => return None,
     })
 }

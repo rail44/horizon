@@ -23,6 +23,9 @@ use crate::plugin_host::{Asks, Failure, JobAsks};
 /// pane, and what is told the state the view says.
 type Panes = Rc<RefCell<HashMap<u64, (PaneId, Rc<dyn Fn(String)>)>>>;
 
+/// What holds an instance while its jobs run, by their numbers.
+type Jobs = Rc<RefCell<HashMap<u64, Hold>>>;
+
 /// Each extension's instance, by its name: the one running, while
 /// something holds it.
 #[derive(Default)]
@@ -40,6 +43,8 @@ pub(super) struct Instance {
     holds: Cell<usize>,
     /// Where each of its views of a pane is, by the view's root.
     panes: Panes,
+    /// What holds it while its jobs run, by their numbers.
+    jobs: Jobs,
 }
 
 impl Instance {
@@ -66,6 +71,11 @@ pub(super) struct Hold {
 impl Hold {
     pub fn instance(&self) -> &Rc<Instance> {
         &self.instance
+    }
+
+    /// The extension's name.
+    pub fn of(&self) -> &'static str {
+        self.name
     }
 }
 
@@ -155,6 +165,14 @@ impl Shell {
         self.kept().instances.by_name.borrow_mut().remove(name);
     }
 
+    /// [`forget_instance`](Self::forget_instance), its jobs let go of too:
+    /// they hold it no longer.
+    pub(super) fn stop_instance(&self, name: &str) {
+        let instance = self.kept().instances.by_name.borrow_mut().remove(name);
+        let jobs = instance.map(|instance| std::mem::take(&mut *instance.jobs.borrow_mut()));
+        drop(jobs);
+    }
+
     /// `extension` in an instance of its own, given all the shell lends
     /// an extension, which follows the page.
     fn instantiate(&self, extension: &Arc<Extension>) -> Result<Rc<Instance>, String> {
@@ -164,8 +182,8 @@ impl Shell {
         // they hold, once it is made.
         let (shell, name) = (*self, extension.name);
         let this: Rc<std::cell::OnceCell<std::rc::Weak<Instance>>> = Rc::default();
-        let jobs: Rc<RefCell<HashMap<u64, Hold>>> = Rc::default();
-        let ending = jobs.clone();
+        let jobs = Jobs::default();
+        let (beginning, ending) = (jobs.clone(), jobs.clone());
         let made = this.clone();
         let told = panes.clone();
         let asking = panes.clone();
@@ -194,10 +212,12 @@ impl Shell {
             workspace: extension.governs.workspace.then(|| self.workspace_asks()),
             jobs: Some(JobAsks {
                 began: Rc::new(move |id| {
-                    let instance = this.get().and_then(std::rc::Weak::upgrade);
+                    // (A job of one disabled since does not keep it.)
+                    let instance = (this.get().and_then(std::rc::Weak::upgrade))
+                        .filter(|_| shell.extension(name).is_some());
                     if let Some(instance) = instance {
                         let held = shell.held(name, instance);
-                        jobs.borrow_mut().insert(id, held);
+                        beginning.borrow_mut().insert(id, held);
                     }
                 }),
                 ended: Rc::new(move |id| {
@@ -234,6 +254,7 @@ impl Shell {
             owner,
             holds: Cell::new(0),
             panes,
+            jobs,
         });
         let _ = made.set(Rc::downgrade(&instance));
         Ok(instance)

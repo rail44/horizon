@@ -12,6 +12,31 @@ use std::sync::Mutex;
 
 use horizon_config::RawExtensionGrant;
 
+/// The two kinds of what an extension reaches for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Fetch,
+    Start,
+}
+
+impl Kind {
+    /// The key of `[grants.extension.<name>]` it is kept under.
+    fn key(self) -> &'static str {
+        match self {
+            Self::Fetch => "fetch",
+            Self::Start => "start",
+        }
+    }
+
+    /// What `grant` permits of it.
+    fn of(self, grant: &mut RawExtensionGrant) -> &mut Vec<String> {
+        match self {
+            Self::Fetch => &mut grant.fetch,
+            Self::Start => &mut grant.start,
+        }
+    }
+}
+
 /// Something an extension reaches for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reach {
@@ -51,7 +76,7 @@ impl Reach {
     /// Whether `other` is permitted, or refused, by the answer for this:
     /// the same host fetched from, or the same program started.
     pub fn answered_with(&self, other: &Reach) -> bool {
-        self.key() == other.key() && self.named() == other.named()
+        self.kind() == other.kind() && self.named() == other.named()
     }
 
     /// The file a start's program is, where it is found.
@@ -65,11 +90,10 @@ impl Reach {
         }
     }
 
-    /// The key of `[grants.extension.<name>]` it is kept under.
-    fn key(&self) -> &'static str {
+    fn kind(&self) -> Kind {
         match self {
-            Self::Fetch { .. } => "fetch",
-            Self::Start { .. } => "start",
+            Self::Fetch { .. } => Kind::Fetch,
+            Self::Start { .. } => Kind::Start,
         }
     }
 }
@@ -155,25 +179,48 @@ impl Permits {
         {
             let mut granted = self.granted.lock().unwrap();
             let grant = granted.entry(extension.to_string()).or_default();
-            let list = match reach {
-                Reach::Fetch { .. } => &mut grant.fetch,
-                Reach::Start { .. } => &mut grant.start,
-            };
+            let list = reach.kind().of(grant);
             if !list.contains(&named) {
                 list.push(named.clone());
             }
         }
         match &self.file {
-            Some(file) => write(file, extension, reach.key(), &named),
+            Some(file) => write(file, extension, reach.kind(), &named, true),
+            None => Ok(()),
+        }
+    }
+
+    /// What `extension` is permitted now.
+    pub fn granted(&self, extension: &str) -> RawExtensionGrant {
+        let granted = self.granted.lock().unwrap();
+        granted.get(extension).cloned().unwrap_or_default()
+    }
+
+    /// Takes back that `extension` is permitted the host or the program
+    /// `named`: its person is asked when it reaches for it next. An error
+    /// is why the configuration still permits it; it is taken back all the
+    /// same, for as long as this is.
+    pub fn revoke(&self, extension: &str, kind: Kind, named: &str) -> Result<(), String> {
+        if let Some(grant) = self.granted.lock().unwrap().get_mut(extension) {
+            kind.of(grant).retain(|permitted| permitted != named);
+        }
+        match &self.file {
+            Some(file) => write(file, extension, kind, named, false),
             None => Ok(()),
         }
     }
 }
 
-/// Adds `named` to `[grants.extension.<extension>]`'s `key` in the
-/// configuration at `file`, made if it is not there, the rest of the file
-/// as it was.
-fn write(file: &Path, extension: &str, key: &str, named: &str) -> Result<(), String> {
+/// Has `[grants.extension.<extension>]`'s list of `kind` include `named`,
+/// or not, in the configuration at `file`, made if it is not there, the
+/// rest of the file as it was.
+fn write(
+    file: &Path,
+    extension: &str,
+    kind: Kind,
+    named: &str,
+    permitted: bool,
+) -> Result<(), String> {
     crate::config_document::edit(file, |document| {
         let said = |error: &str| crate::config_document::said(file, &error);
         let grants = crate::config_document::table(document.as_table_mut(), "grants")
@@ -182,18 +229,9 @@ fn write(file: &Path, extension: &str, key: &str, named: &str) -> Result<(), Str
             crate::config_document::table(grants, "extension").map_err(|error| said(&error))?;
         let grant =
             crate::config_document::table(extensions, extension).map_err(|error| said(&error))?;
-        let list = grant
-            .entry(key)
-            .or_insert_with(|| toml_edit::value(toml_edit::Array::new()))
-            .as_array_mut()
-            .ok_or_else(|| {
-                said(&format!(
-                    "grants.extension.{extension}.{key} is not an array"
-                ))
-            })?;
-        if !list.iter().any(|value| value.as_str() == Some(named)) {
-            list.push(named);
-        }
+        let list = crate::config_document::array(grant, kind.key())
+            .map_err(|error| said(&format!("grants.extension.{extension}: {error}")))?;
+        crate::config_document::include(list, named, permitted);
         Ok(())
     })
 }
@@ -337,6 +375,28 @@ mod tests {
                 start: vec!["npx".to_string()],
             }
         );
+    }
+
+    #[test]
+    fn what_is_taken_back_is_asked_for_again_and_out_of_the_configuration() {
+        let file = scratch("taken-back").join("config.toml");
+        let before = "[grants.extension.agent]\nstart = [\"npx\", \"uvx\"] # mine\n";
+        std::fs::write(&file, before).unwrap();
+        let config = horizon_config::parse(before).unwrap();
+        let permits = Permits::new(&config.grants.extension, Some(file.clone()));
+        let declared = Declared {
+            fetch: Vec::new(),
+            start: true,
+        };
+        permits.revoke("agent", Kind::Start, "npx").unwrap();
+        let standing = |program: &str| permits.standing("agent", &declared, &start(&[program]));
+        assert_eq!(standing("npx"), Standing::Unasked);
+        assert_eq!(standing("uvx"), Standing::Permitted);
+        assert_eq!(permits.granted("agent").start, ["uvx"]);
+        let written = std::fs::read_to_string(&file).unwrap();
+        assert!(written.ends_with("# mine\n"), "{written}");
+        let config = horizon_config::parse(&written).unwrap();
+        assert_eq!(config.grants.extension["agent"].start, ["uvx"]);
     }
 
     #[test]

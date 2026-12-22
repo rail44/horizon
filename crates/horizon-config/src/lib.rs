@@ -65,6 +65,9 @@ pub struct RawConfig {
     /// show, each holding a `plugin.toml` and the component it names. Read
     /// at startup.
     pub extensions: Vec<String>,
+    /// `disabled_extensions`: the extensions, by name, that are read and
+    /// not run, those Horizon comes with too.
+    pub disabled_extensions: Vec<String>,
     /// `[layouts.<name>]`: trees the workspace can be put in, by name, as
     /// the file writes them; read with [`RawConfig::layout`].
     pub layouts: BTreeMap<String, toml::Value>,

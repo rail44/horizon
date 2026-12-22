@@ -330,6 +330,10 @@ impl Shell {
             // A file that cannot be read leaves what is in use as it is.
             CommandId::ApplyLayout => self.open(Modal::Layouts),
             CommandId::ResetExtensions => _ = self.reset_extensions(None, |_| {}),
+            CommandId::ManageExtensions => {
+                let pane = plugins::pane::<super::manage_extensions::ExtensionsPlugin>(());
+                self.create_plugin(pane, Placement::NewTab);
+            }
             CommandId::MoveToTab => self.open(Modal::MoveTo),
             CommandId::ReloadConfig => match kept.reload.as_ref().map(|reload| reload()) {
                 Some(Ok(config)) => self.apply_config(&config),

@@ -53,6 +53,7 @@ pub(crate) const TOP_LEVEL_KEYS: &[&str] = &[
     "grants",
     "extension",
     "extensions",
+    "disabled_extensions",
     "layouts",
     "startup_layout",
 ];

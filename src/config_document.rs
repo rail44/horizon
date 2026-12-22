@@ -3,7 +3,8 @@
 //! every other table, key and comment stays as it is written, given to a
 //! change, and written back, its directory made where it is not there.
 //! What a change is belongs to its caller (`crate::extension_settings`,
-//! `crate::permits`, `crate::theme_save`).
+//! `crate::permits`, `crate::theme_save`, the shell's
+//! `disabled_extensions`).
 
 use std::path::Path;
 
@@ -33,6 +34,29 @@ pub fn edit(
         std::fs::create_dir_all(parent).map_err(|error| said(path, &error))?;
     }
     std::fs::write(path, document.to_string()).map_err(|error| said(path, &error))
+}
+
+/// The array at `key` of `table`, made empty where there is none.
+pub fn array<'a>(
+    table: &'a mut dyn TableLike,
+    key: &str,
+) -> Result<&'a mut toml_edit::Array, String> {
+    table
+        .entry(key)
+        .or_insert_with(|| toml_edit::value(toml_edit::Array::new()))
+        .as_array_mut()
+        .ok_or_else(|| format!("`{key}` is not an array"))
+}
+
+/// Has the names in `array` include `name`, or not: the others stay as
+/// they are written.
+pub fn include(array: &mut toml_edit::Array, name: &str, included: bool) {
+    let there = array.iter().any(|value| value.as_str() == Some(name));
+    match included {
+        true if !there => array.push(name),
+        false => array.retain(|value| value.as_str() != Some(name)),
+        true => {}
+    }
 }
 
 /// The table `name` of `parent`, made where there is none, with no header

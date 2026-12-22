@@ -175,6 +175,13 @@ fn lent(named: &str) -> Result<(PathBuf, Lent), String> {
     Ok((PathBuf::from(named), Lent::Elsewhere))
 }
 
+/// Where the directories the manifest names are.
+fn located(named: &[String]) -> Vec<PathBuf> {
+    (named.iter())
+        .map(|named| lent(named).map_or_else(|_| PathBuf::from(named), |(directory, _)| directory))
+        .collect()
+}
+
 /// A command of an extension, as the palette lists it.
 pub struct ExtensionCommand {
     pub name: &'static str,
@@ -259,6 +266,9 @@ pub struct Extension {
     /// The interfaces of other extensions' it imports, and of its own its
     /// second instance answers.
     uses: Uses,
+    /// The interfaces of other extensions' it imports
+    /// (`horizon-ext:<name>/<interface>`).
+    pub calls: Vec<String>,
     /// The interfaces it provides to other extensions
     /// (`horizon-ext:<name>/<interface>`), each with the names of its
     /// resources.
@@ -775,6 +785,7 @@ impl Extension {
                 sessions: manifest.access.sessions,
                 theme: manifest.access.theme,
             },
+            calls: used.clone(),
             uses: Uses::new(used, background),
             provides,
         })
@@ -789,6 +800,17 @@ impl Extension {
         failed: Failure,
     ) -> Result<Running, String> {
         self.instantiate_within(asks, Limits::default(), wake, failed)
+    }
+
+    /// The directories lent to it to read, where they are on this machine;
+    /// one that cannot be found is as its manifest names it.
+    pub fn reads(&self) -> Vec<PathBuf> {
+        located(&self.read)
+    }
+
+    /// [`Self::reads`], of those it writes in too.
+    pub fn writes(&self) -> Vec<PathBuf> {
+        located(&self.write)
     }
 
     /// What its manifest says it reaches outside the page.
