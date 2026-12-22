@@ -146,7 +146,9 @@ fn described() -> String {
         Kind::Action => "action".to_string(),
         Kind::Tabs => "[{title, child: id}]".to_string(),
         Kind::Options => "[{label, value: text, unbound}]".to_string(),
-        Kind::Columns => "[{label, value, align?: start|end}]".to_string(),
+        Kind::Columns => {
+            "[{label, value: {\"@path\": <name in a row>}, align?: start|end}]".to_string()
+        }
     };
     let listed = |properties: &[Property]| {
         (properties.iter())

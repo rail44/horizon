@@ -37,6 +37,10 @@ the `horizon` command line.
   "What an extension reaches outside, and who permits it"). Built.
   Next: an icon for each pane of a tab in the strip and in the
   session list (board #149).
+- **Views an agent writes.** An agent shows a form, a table or a choice
+  in its conversation or in a pane beside it, as A2UI
+  ([design](a2ui-design.md)). Built. Open: a chart component, and drawing
+  one while the agent is still writing it.
 - **Extensions off the UI thread.** An extension's tasks run from, and
   are paced by, the UI thread's loop. What is of the UI stays there;
   heavy work is an `async` function marked `#[background]`, run today in

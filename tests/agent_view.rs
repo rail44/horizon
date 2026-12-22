@@ -3797,3 +3797,28 @@ fn a_resumed_session_shows_its_surfaces_and_opens_no_pane() {
     opened.until("the pane", || opened.saying("then said").len() == 2);
     assert_eq!(opened.panes_in_the_tab(), panes + 1);
 }
+
+/// Paints a surface in its turn and in a pane beside it, in this machine's
+/// theme, to the file `HORIZON_SURFACE_OUT` names (a PPM); with
+/// `HORIZON_SURFACE_CALLS`, those calls' in place of the form. Run by hand.
+#[test]
+#[ignore = "writes a picture for a person: set HORIZON_SURFACE_OUT"]
+fn paint_a_surface() {
+    let out = std::env::var_os("HORIZON_SURFACE_OUT").expect("HORIZON_SURFACE_OUT");
+    let scratch = tempfile::tempdir().unwrap();
+    let calls = std::env::var("HORIZON_SURFACE_CALLS").unwrap_or_else(|_| {
+        calls_in(
+            scratch.path(),
+            serde_json::json!([a_form("pane", "Go on with it")]),
+        )
+    });
+    let config = horizon_config::RawConfig {
+        theme: horizon_config::load().theme.clone(),
+        ..Default::default()
+    };
+    let opened = open_in(0, config);
+    opened.send(&format!("ui {calls}"));
+    opened.until("the pane", || opened.panes_in_the_tab() == 2);
+    opened.settle();
+    horizon_ui::testing::paint(&opened.app).write_ppm(out);
+}

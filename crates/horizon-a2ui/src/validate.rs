@@ -184,6 +184,7 @@ impl Check {
                     None => {
                         let there: Vec<&str> = (known.properties.iter())
                             .map(|property| property.name)
+                            .chain(known.checked.then_some("@checks"))
                             .collect();
                         self.refuse(
                             &at,
@@ -312,7 +313,21 @@ impl Check {
                     property("value", Kind::Any, true),
                     property("align", Kind::OneOf(&["start", "end"]), false),
                 ];
-                return self.items(value, COLUMN, path);
+                self.items(value, COLUMN, path);
+                // (Text here would be the same in every row: a model that
+                // writes it means the name of what each row has.)
+                for (index, column) in value.as_array().into_iter().flatten().enumerate() {
+                    if let Value::String(written) = &column["value"] {
+                        let at = format!("{path}/{index}/value");
+                        self.refuse(
+                            &at,
+                            format!(
+                                "This is read in each row: {{\"@path\": \"{written}\"}}, not text"
+                            ),
+                        );
+                    }
+                }
+                return;
             }
         };
         // (What earlier drafts of A2UI wrote, which models still do.)

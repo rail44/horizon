@@ -54,6 +54,25 @@ fn a_change_of_a_ui_not_shown_says_which_there_are() {
     assert!(refused.contains("there are greet"), "{refused}");
 }
 
+/// A table's column names what each row has; written as text, it would
+/// say the same in every row.
+#[test]
+fn a_column_that_is_text_is_refused() {
+    let table = |value: Value| {
+        json!({ "surface": "s", "components": [
+            { "id": "root", "component": "Table", "rows": { "@path": "/rows" },
+              "columns": [{ "label": "Name", "value": value }] }],
+            "data": { "rows": [{ "name": "unit" }] } })
+    };
+    let mut server = Server::default();
+    let refused = server.call("show_ui", &table(json!("name"))).unwrap_err();
+    assert!(refused.contains(r#"{"@path": "name"}"#), "{refused}");
+    assert!(refused.contains("/columns/0/value"), "{refused}");
+    server
+        .call("show_ui", &table(json!({ "@path": "name" })))
+        .unwrap();
+}
+
 /// Each refusal says where, and what is meant.
 #[test]
 fn what_is_wrong_is_said_with_where_it_is() {
