@@ -15,10 +15,17 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::config::Config;
-use oi_kit_provider_types::base::Provider;
+use async_trait::async_trait;
+use futures::StreamExt;
+use oi_kit_provider_types::base::{MessageStream, ModelInfo, Provider};
 use oi_kit_provider_types::canonical::{CanonicalModel, maybe_get_canonical_model};
+use oi_kit_provider_types::conversation::message::Message;
+use oi_kit_provider_types::conversation::token_usage::{CostSource, ProviderUsage};
+use oi_kit_provider_types::errors::ProviderError;
 use oi_kit_provider_types::model::ModelConfig;
+use oi_kit_provider_types::retry::RetryConfig;
 use oi_kit_provider_types::thinking::ThinkingEffort;
+use rmcp::model::Tool;
 use serde_json::Value;
 use tokio::sync::OnceCell;
 
@@ -58,6 +65,87 @@ pub(crate) struct Model {
     pub(crate) provider: Arc<dyn Provider>,
     pub(crate) config: ModelConfig,
     pub(crate) window: Arc<Window>,
+}
+
+/// A provider whose usage carries what the model costs, from the catalog,
+/// when the provider reported no cost of its own.
+pub(crate) struct Priced {
+    inner: Arc<dyn Provider>,
+    /// The provider's id in oi-kit's model catalog.
+    catalog: String,
+}
+
+impl Priced {
+    pub(crate) fn new(inner: Arc<dyn Provider>, catalog: &str) -> Self {
+        Self {
+            inner,
+            catalog: catalog.to_string(),
+        }
+    }
+}
+
+/// `usage` with its cost from `catalog` when the provider reported none.
+fn priced(catalog: &str, mut usage: ProviderUsage) -> ProviderUsage {
+    if usage.cost.is_none()
+        && let Some(cost) = maybe_get_canonical_model(catalog, &usage.model)
+            .and_then(|model| model.cost.estimate_cost(&usage.usage))
+    {
+        usage.cost = Some(cost);
+        usage.cost_source = Some(CostSource::Estimated);
+    }
+    usage
+}
+
+#[async_trait]
+impl Provider for Priced {
+    fn get_name(&self) -> &str {
+        self.inner.get_name()
+    }
+
+    fn provider_session_id(&self) -> Option<String> {
+        self.inner.provider_session_id()
+    }
+
+    async fn resume(&self, session_id: &str) -> Result<(), ProviderError> {
+        self.inner.resume(session_id).await
+    }
+
+    async fn stream(
+        &self,
+        model_config: &ModelConfig,
+        system: &str,
+        messages: &[Message],
+        tools: &[Tool],
+    ) -> Result<MessageStream, ProviderError> {
+        let inner = self
+            .inner
+            .stream(model_config, system, messages, tools)
+            .await?;
+        let catalog = self.catalog.clone();
+        Ok(Box::pin(inner.map(move |item| {
+            item.map(|(message, usage)| (message, usage.map(|usage| priced(&catalog, usage))))
+        })))
+    }
+
+    fn retry_config(&self) -> RetryConfig {
+        self.inner.retry_config()
+    }
+
+    async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
+        self.inner.fetch_supported_models().await
+    }
+
+    async fn fetch_model_info(&self, model_name: &str) -> Result<ModelInfo, ProviderError> {
+        self.inner.fetch_model_info(model_name).await
+    }
+
+    fn skip_canonical_filtering(&self) -> bool {
+        self.inner.skip_canonical_filtering()
+    }
+
+    async fn get_context_limit(&self, model: &str, override_limit: Option<usize>) -> usize {
+        self.inner.get_context_limit(model, override_limit).await
+    }
 }
 
 /// A provider that is set up, and the models it lists.
@@ -259,7 +347,10 @@ impl Models {
             .then_some(self.default_window)
             .flatten();
         let model = Model {
-            provider: reached.provider.clone()?,
+            provider: Arc::new(Priced::new(
+                reached.provider.clone()?,
+                reached.known.catalog_id(),
+            )),
             config: ModelConfig::new(&choice.model),
             // The listing is read with the provider's own key; a provider
             // with none to read leaves the window to the catalog.
@@ -424,6 +515,8 @@ pub(crate) fn effort_of_word(word: &str) -> Option<ThinkingEffort> {
 mod tests {
     use super::*;
     use crate::keys::Held;
+    use oi_kit_provider_types::base::stream_from_single_message;
+    use oi_kit_provider_types::conversation::token_usage::Usage;
 
     /// The providers `local` and `other`, endpoints nothing answers at.
     fn endpoints() -> Vec<Definition> {
@@ -599,6 +692,71 @@ mod tests {
             models.model(&known).unwrap().window.tokens().await,
             Some(1_000_000)
         );
+    }
+
+    #[test]
+    fn a_usage_without_a_cost_is_priced_from_the_catalog() {
+        let usage = ProviderUsage::new(
+            "gpt-4o".to_string(),
+            Usage::new(Some(1_000), Some(100), Some(1_100)),
+        );
+        let estimated = priced("openai", usage.clone());
+        let expected = maybe_get_canonical_model("openai", "gpt-4o")
+            .and_then(|model| model.cost.estimate_cost(&usage.usage));
+        assert!(expected.is_some(), "the catalog prices gpt-4o");
+        assert_eq!(estimated.cost, expected);
+        assert_eq!(estimated.cost_source, Some(CostSource::Estimated));
+
+        // A cost the provider reported is kept.
+        let mut reported = usage.clone();
+        reported.cost = Some(0.25);
+        reported.cost_source = Some(CostSource::ProviderReported);
+        let kept = priced("openai", reported);
+        assert_eq!(kept.cost, Some(0.25));
+        assert_eq!(kept.cost_source, Some(CostSource::ProviderReported));
+
+        // A model the catalog does not know is left without a cost.
+        let unknown = ProviderUsage::new("no-such-model".to_string(), usage.usage);
+        assert_eq!(priced("openai", unknown).cost, None);
+    }
+
+    #[tokio::test]
+    async fn the_priced_provider_puts_the_catalog_cost_on_the_usage_it_streams() {
+        struct Answering;
+
+        #[async_trait]
+        impl Provider for Answering {
+            fn get_name(&self) -> &str {
+                "answering"
+            }
+
+            async fn stream(
+                &self,
+                _model_config: &ModelConfig,
+                _system: &str,
+                _messages: &[Message],
+                _tools: &[Tool],
+            ) -> Result<MessageStream, ProviderError> {
+                Ok(stream_from_single_message(
+                    Message::assistant().with_text("hi").with_id("a"),
+                    ProviderUsage::new(
+                        "gpt-4o".to_string(),
+                        Usage::new(Some(1_000), Some(100), Some(1_100)),
+                    ),
+                ))
+            }
+        }
+
+        let provider = Priced::new(Arc::new(Answering), "openai");
+        let stream = provider
+            .stream(&ModelConfig::new("m"), "", &[], &[])
+            .await
+            .unwrap();
+        let items: Vec<_> = stream.collect().await;
+        let (_, usage) = items.into_iter().next().unwrap().unwrap();
+        let usage = usage.expect("usage");
+        assert!(usage.cost.is_some(), "{usage:?}");
+        assert_eq!(usage.cost_source, Some(CostSource::Estimated));
     }
 
     #[test]
