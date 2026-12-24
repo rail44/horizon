@@ -9,7 +9,7 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use super::Kept;
-use super::{Event, Jobs, Report};
+use super::{Event, Jobs, Report, TaskOutcome};
 
 /// The most children a session runs at once.
 pub(crate) const MAX_TASKS: usize = 6;
@@ -150,6 +150,7 @@ impl Jobs {
     /// Child `id` ended as `ending`, or was stopped when `None`; the model
     /// is told of it unless it was stopped.
     pub(crate) fn task_ended(&self, child: Child, id: &str, ending: Option<TaskEnding>) {
+        let outcome = ending.as_ref().map(TaskOutcome::from);
         if !self.ending.load(std::sync::atomic::Ordering::SeqCst) {
             let removed = {
                 let mut state = self.state();
@@ -166,6 +167,7 @@ impl Jobs {
             if removed {
                 self.keep(Kept::TaskEnded {
                     task: id.to_string(),
+                    ending: outcome,
                 });
                 self.tell(Event::TaskEnded);
             }
@@ -180,7 +182,10 @@ impl Jobs {
             if self.state().tasks.contains_key(&id) {
                 continue;
             }
-            self.keep(Kept::TaskEnded { task: id.clone() });
+            self.keep(Kept::TaskEnded {
+                task: id.clone(),
+                ending: Some(TaskOutcome::Lost),
+            });
             self.state().reports.push(Report::Task(TaskReport {
                 id,
                 description,

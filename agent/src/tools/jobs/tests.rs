@@ -6,7 +6,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::super::place::Place;
 use super::super::{Working, run};
-use super::{Ending, Jobs, Listing, MAX_RUNNING, TaskEnding};
+use super::{Ending, JobEnding, Jobs, Kept, Listing, MAX_RUNNING, TaskEnding, TaskOutcome};
 
 fn place() -> (tempfile::TempDir, Working) {
     let dir = tempfile::tempdir().unwrap();
@@ -427,4 +427,94 @@ async fn a_task_stopped_ends_its_run_and_is_not_told_of() {
     assert!(jobs.tasks_running().is_empty());
     assert!(jobs.take_reports().is_empty());
     assert!(!jobs.stop_task("child-1").await);
+}
+
+#[test]
+fn a_jobs_ending_is_kept_as_how_it_ended() {
+    assert_eq!(
+        JobEnding::from(&Ending::Exited(3)),
+        JobEnding::Exited { code: 3 }
+    );
+    assert_eq!(
+        JobEnding::from(&Ending::Signal("SIGTERM".to_string())),
+        JobEnding::Signal {
+            signal: "SIGTERM".to_string()
+        }
+    );
+    assert_eq!(
+        JobEnding::from(&Ending::TooMuchOutput),
+        JobEnding::TooMuchOutput
+    );
+    assert_eq!(
+        JobEnding::from(&Ending::Failed("no wait".to_string())),
+        JobEnding::Failed {
+            error: "no wait".to_string()
+        }
+    );
+    assert_eq!(JobEnding::from(&Ending::Lost), JobEnding::Lost);
+}
+
+#[test]
+fn the_record_keeps_how_a_job_and_a_child_ended() {
+    let dir = tempfile::tempdir().unwrap();
+    let record = crate::record::Record::create(dir.path(), "s", dir.path()).unwrap();
+    let jobs = Jobs::new(Some(record.clone()), None);
+    let child = jobs.adopt_task("child-1", "find the greeting").unwrap();
+    jobs.task_ended(
+        child,
+        "child-1",
+        Some(TaskEnding::Completed("done".to_string())),
+    );
+    jobs.lost_tasks(vec![("child-2".to_string(), "slow".to_string())]);
+    jobs.lost(vec![Listing {
+        id: "job-1".to_string(),
+        command: "cargo test".to_string(),
+        cwd: dir.path().to_path_buf(),
+        log: dir.path().join("job-1.log"),
+    }]);
+    let folded = crate::record::fold(&record.lines().unwrap());
+    let kept: Vec<Kept> = (folded.states("jobs"))
+        .filter_map(|value| serde_json::from_value(value.clone()).ok())
+        .collect();
+    assert!(
+        kept.contains(&Kept::TaskEnded {
+            task: "child-1".to_string(),
+            ending: Some(TaskOutcome::Completed),
+        }),
+        "{kept:?}"
+    );
+    assert!(
+        kept.contains(&Kept::TaskEnded {
+            task: "child-2".to_string(),
+            ending: Some(TaskOutcome::Lost),
+        }),
+        "{kept:?}"
+    );
+    assert!(
+        kept.contains(&Kept::JobEnded {
+            job: "job-1".to_string(),
+            ending: Some(JobEnding::Lost),
+            stopped: false,
+        }),
+        "{kept:?}"
+    );
+    // (An ending kept before how it ended was kept still reads.)
+    let old: Kept = serde_json::from_value(json!({"kind": "job_ended", "job": "job-2"})).unwrap();
+    assert_eq!(
+        old,
+        Kept::JobEnded {
+            job: "job-2".to_string(),
+            ending: None,
+            stopped: false,
+        }
+    );
+    let old: Kept =
+        serde_json::from_value(json!({"kind": "task_ended", "task": "child-3"})).unwrap();
+    assert_eq!(
+        old,
+        Kept::TaskEnded {
+            task: "child-3".to_string(),
+            ending: None,
+        }
+    );
 }

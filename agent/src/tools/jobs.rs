@@ -191,12 +191,70 @@ pub(crate) enum Kept {
         command: String,
         log: String,
     },
-    /// A background job ended.
-    JobEnded { job: String },
+    /// A background job ended: how it ended, and whether a person or the
+    /// model stopped it.
+    JobEnded {
+        job: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ending: Option<JobEnding>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        stopped: bool,
+    },
     /// A child `task` started runs: its session's id, and what it is for.
     TaskStarted { task: String, description: String },
-    /// A child `task` started ended.
-    TaskEnded { task: String },
+    /// A child `task` started ended: how.
+    TaskEnded {
+        task: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ending: Option<TaskOutcome>,
+    },
+}
+
+/// How a background job ended, as the record keeps it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "how", rename_all = "snake_case")]
+pub(crate) enum JobEnding {
+    Exited { code: i32 },
+    Signal { signal: String },
+    TooMuchOutput,
+    Failed { error: String },
+    Lost,
+}
+
+impl From<&Ending> for JobEnding {
+    fn from(ending: &Ending) -> Self {
+        match ending {
+            Ending::Exited(code) => Self::Exited { code: *code },
+            Ending::Signal(signal) => Self::Signal {
+                signal: signal.clone(),
+            },
+            Ending::TooMuchOutput => Self::TooMuchOutput,
+            Ending::Failed(error) => Self::Failed {
+                error: error.clone(),
+            },
+            Ending::Lost => Self::Lost,
+        }
+    }
+}
+
+/// How a child `task` ended, as the record keeps it: its reply and the
+/// error's words are told to the model, not kept here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum TaskOutcome {
+    Completed,
+    Failed,
+    Lost,
+}
+
+impl From<&TaskEnding> for TaskOutcome {
+    fn from(ending: &TaskEnding) -> Self {
+        match ending {
+            TaskEnding::Completed(_) => Self::Completed,
+            TaskEnding::Failed(_) => Self::Failed,
+            TaskEnding::Lost => Self::Lost,
+        }
+    }
 }
 
 /// What `folded` says runs: the jobs started and not ended, by id, with
@@ -212,13 +270,13 @@ pub(crate) fn recorded(
             Kept::JobStarted { job, command, log } => {
                 jobs.insert(job, (command, log));
             }
-            Kept::JobEnded { job } => {
+            Kept::JobEnded { job, .. } => {
                 jobs.remove(&job);
             }
             Kept::TaskStarted { task, description } => {
                 tasks.insert(task, description);
             }
-            Kept::TaskEnded { task } => {
+            Kept::TaskEnded { task, .. } => {
                 tasks.remove(&task);
             }
         }
@@ -419,10 +477,17 @@ impl Jobs {
             (jobs, tasks)
         };
         for id in jobs {
-            self.keep(Kept::JobEnded { job: id });
+            self.keep(Kept::JobEnded {
+                job: id,
+                ending: None,
+                stopped: true,
+            });
         }
         for id in tasks {
-            self.keep(Kept::TaskEnded { task: id });
+            self.keep(Kept::TaskEnded {
+                task: id,
+                ending: None,
+            });
         }
     }
 
@@ -460,6 +525,8 @@ impl Jobs {
             }
             self.keep(Kept::JobEnded {
                 job: listing.id.clone(),
+                ending: Some(JobEnding::Lost),
+                stopped: false,
             });
             self.state().reports.push(Report::Job(JobReport {
                 listing,
@@ -487,7 +554,11 @@ impl Jobs {
                 }));
             }
         }
-        self.keep(Kept::JobEnded { job: id.clone() });
+        self.keep(Kept::JobEnded {
+            job: id.clone(),
+            ending: Some(JobEnding::from(&ending)),
+            stopped,
+        });
         self.tell(Event::Ended { id, ending });
     }
 }

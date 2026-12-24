@@ -364,6 +364,8 @@ mod tests {
         };
         let job_ended = Kept::JobEnded {
             job: "job_1".to_string(),
+            ending: None,
+            stopped: false,
         };
         let task_started = Kept::TaskStarted {
             task: "child".to_string(),
@@ -371,6 +373,7 @@ mod tests {
         };
         let task_ended = Kept::TaskEnded {
             task: "child".to_string(),
+            ending: None,
         };
 
         let record = record_with_jobs(dir.path(), &[job_started]);
