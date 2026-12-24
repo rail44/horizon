@@ -94,7 +94,9 @@ impl Window {
     }
 
     async fn find(&self, model: &str) -> Option<usize> {
-        if let Some(tokens) = self.configured.filter(|tokens| *tokens > 0) {
+        if model == self.model
+            && let Some(tokens) = self.configured.filter(|tokens| *tokens > 0)
+        {
             return Some(tokens);
         }
         if let Some(tokens) = self.listed(model).await {
@@ -200,6 +202,17 @@ mod tests {
         assert_eq!(alias.tokens().await, None);
         assert_eq!(alias.tokens_for("gpt-4o").await, Some(128_000));
         assert_eq!(alias.tokens_for("no-such-model-anywhere").await, None);
+    }
+
+    #[tokio::test]
+    async fn the_configured_window_is_the_selected_models_and_a_fallback_for_another() {
+        let alias = Window::new("auto", Some(65_536), Some(65_536), None, "openai".into());
+        assert_eq!(alias.tokens().await, Some(65_536));
+        assert_eq!(alias.tokens_for("gpt-4o").await, Some(128_000));
+        assert_eq!(
+            alias.tokens_for("no-such-model-anywhere").await,
+            Some(65_536)
+        );
     }
 
     #[tokio::test]
