@@ -166,7 +166,8 @@ pub(crate) struct Models {
     /// `small_model`, when it names a provider that is set up.
     small: Option<Choice>,
     default_effort: Option<ThinkingEffort>,
-    /// `default_model`'s `context_window`.
+    /// `default_model`'s `context_window`: taken first for the default
+    /// model, and for a model neither the listing nor the catalog knows.
     default_window: Option<usize>,
     built: Mutex<HashMap<Choice, Model>>,
     listed: OnceCell<Vec<Group>>,
@@ -265,6 +266,7 @@ impl Models {
             window: Arc::new(Window::new(
                 &choice.model,
                 configured,
+                self.default_window,
                 (reached.known).listing(reached.key.clone(), window::LISTING_TIMEOUT),
                 reached.known.catalog_id().to_string(),
             )),
@@ -574,6 +576,28 @@ mod tests {
                 provider: "deepseek".to_string(),
                 models: named,
             }]
+        );
+    }
+
+    #[tokio::test]
+    async fn the_configured_default_window_covers_a_model_the_catalog_does_not_know() {
+        let set_up: Vec<Definition> = (known::built_in().into_iter())
+            .filter(|known| known.name == "anthropic")
+            .collect();
+        let models = models(
+            "default_model = { provider = \"anthropic\", model = \"claude-sonnet-4.6\", context_window = 65536 }\n",
+            set_up,
+            &[("anthropic", "key")],
+        );
+        let unknown = Choice::of_value("anthropic/no-such-model").unwrap();
+        assert_eq!(
+            models.model(&unknown).unwrap().window.tokens().await,
+            Some(65_536)
+        );
+        let known = Choice::of_value("anthropic/claude-opus-4.6").unwrap();
+        assert_eq!(
+            models.model(&known).unwrap().window.tokens().await,
+            Some(1_000_000)
         );
     }
 

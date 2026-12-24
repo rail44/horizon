@@ -1,7 +1,9 @@
 //! A model's context window, found once a process: what `default_model`'s
 //! `context_window` says, else what the provider's `/models` listing
-//! declares for the model, else oi-kit's model catalog, else nothing.
-//! Without a window the context is not managed.
+//! declares for the model, else oi-kit's model catalog, else the configured
+//! default window, else nothing. A model that is an alias or a router takes
+//! the window of the model its responses name. Without a window the context
+//! is not managed.
 
 use std::time::Duration;
 
@@ -16,11 +18,17 @@ pub(crate) const LISTING_TIMEOUT: Duration = Duration::from_secs(10);
 /// Where a model's window is found, and the window once it was.
 pub(crate) struct Window {
     model: String,
+    /// `default_model`'s `context_window` for the default model itself.
     configured: Option<usize>,
+    /// `default_model`'s `context_window`, for a model neither the listing
+    /// nor the catalog knows.
+    fallback: Option<usize>,
     /// The provider's endpoint, with its key, to read the listing from.
     listing: Option<ApiClient>,
     /// The id the catalog is asked under.
     catalog: String,
+    /// The listing's payload, read at most once.
+    listed: OnceCell<Option<Value>>,
     found: OnceCell<Option<usize>>,
 }
 
@@ -28,14 +36,17 @@ impl Window {
     pub(crate) fn new(
         model: &str,
         configured: Option<usize>,
+        fallback: Option<usize>,
         listing: Option<ApiClient>,
         catalog: String,
     ) -> Self {
         Self {
             model: model.to_string(),
             configured,
+            fallback,
             listing,
             catalog,
+            listed: OnceCell::new(),
             found: OnceCell::new(),
         }
     }
@@ -45,30 +56,57 @@ impl Window {
     pub(crate) fn known(tokens: Option<usize>) -> Self {
         Self {
             found: OnceCell::new_with(Some(tokens)),
-            ..Self::new("", None, None, String::new())
+            configured: tokens,
+            ..Self::new("", None, None, None, String::new())
         }
     }
 
     /// The window in tokens; `None` when nothing says it.
     pub(crate) async fn tokens(&self) -> Option<usize> {
-        *self.found.get_or_init(|| self.find()).await
+        *self.found.get_or_init(|| self.find(&self.model)).await
     }
 
-    async fn find(&self) -> Option<usize> {
+    /// The window for `model`, when a response named one other than the
+    /// model selected: an alias or router's underlying model.
+    pub(crate) async fn tokens_for(&self, model: &str) -> Option<usize> {
+        if model.is_empty() || model == self.model {
+            return self.tokens().await;
+        }
+        self.find(model).await
+    }
+
+    async fn find(&self, model: &str) -> Option<usize> {
         if let Some(tokens) = self.configured.filter(|tokens| *tokens > 0) {
             return Some(tokens);
         }
-        if let Some(client) = &self.listing
-            && let Ok(response) = client.api_get("models").await
-            && response.status.is_success()
-            && let Some(tokens) =
-                (response.payload.as_ref()).and_then(|listing| declared(listing, &self.model))
+        if let Some(tokens) = self.listed(model).await {
+            return Some(tokens);
+        }
+        if let Some(tokens) = maybe_get_canonical_model(&self.catalog, model)
+            .map(|model| model.limit.context)
+            .filter(|tokens| *tokens > 0)
         {
             return Some(tokens);
         }
-        maybe_get_canonical_model(&self.catalog, &self.model)
-            .map(|model| model.limit.context)
-            .filter(|tokens| *tokens > 0)
+        self.fallback.filter(|tokens| *tokens > 0)
+    }
+
+    async fn listed(&self, model: &str) -> Option<usize> {
+        let payload = self
+            .listed
+            .get_or_init(|| async {
+                let client = self.listing.as_ref()?;
+                let response = client.api_get("models").await.ok()?;
+                response
+                    .status
+                    .is_success()
+                    .then_some(response.payload)
+                    .flatten()
+            })
+            .await;
+        payload
+            .as_ref()
+            .and_then(|listing| declared(listing, model))
     }
 }
 
@@ -132,9 +170,32 @@ mod tests {
 
     #[tokio::test]
     async fn the_configured_window_is_taken_first_and_nothing_known_is_none() {
-        let configured = Window::new("m", Some(65_536), None, "nowhere".into());
+        let configured = Window::new("m", Some(65_536), None, None, "nowhere".into());
         assert_eq!(configured.tokens().await, Some(65_536));
-        let unknown = Window::new("no-such-model-anywhere", None, None, "nowhere".into());
+        let unknown = Window::new("no-such-model-anywhere", None, None, None, "nowhere".into());
         assert_eq!(unknown.tokens().await, None);
+    }
+
+    #[tokio::test]
+    async fn an_alias_takes_the_window_of_the_model_a_response_names() {
+        let alias = Window::new("auto", None, None, None, "openai".into());
+        assert_eq!(alias.tokens().await, None);
+        assert_eq!(alias.tokens_for("gpt-4o").await, Some(128_000));
+        assert_eq!(alias.tokens_for("no-such-model-anywhere").await, None);
+    }
+
+    #[tokio::test]
+    async fn an_unknown_model_takes_the_configured_default_window() {
+        let unknown = Window::new("no-such-model-anywhere", None, None, None, "nowhere".into());
+        assert_eq!(unknown.tokens().await, None);
+        let defaulted = Window::new(
+            "no-such-model-anywhere",
+            None,
+            Some(65_536),
+            None,
+            "nowhere".into(),
+        );
+        assert_eq!(defaulted.tokens().await, Some(65_536));
+        assert_eq!(defaulted.tokens_for("another-unknown").await, Some(65_536));
     }
 }

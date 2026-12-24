@@ -482,11 +482,15 @@ pub(crate) async fn run(
     cancel: CancellationToken,
     emit: &Emitter,
 ) -> Result<Loaded> {
-    let window = run.model.window.tokens().await;
+    let folded = fold(&store.record.lines()?);
+    let window = match folded.usage.as_ref().map(|usage| usage.model.as_str()) {
+        Some(model) => run.model.window.tokens_for(model).await,
+        None => run.model.window.tokens().await,
+    };
     let turn = assembly::Turn {
         store,
         run,
-        folded: fold(&store.record.lines()?),
+        folded,
         window,
     };
     let steps = assembly::steps(&turn);
