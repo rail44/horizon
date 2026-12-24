@@ -114,9 +114,10 @@ Fence gives each call a private `/tmp` of its own, which ends with the
 call. Each session therefore has a temporary directory of its own on the
 host (`horizon-sandbox/sessions/<session>` under the host's temp
 directory), passed as `temp_dir`: Fence adds it to `allowWrite`, and the
-script sets `TMPDIR` to it first, since Fence sets its own. A file a call
-leaves there is there for the session's next call; the directory is removed
-when the session ends.
+script sets `TMPDIR` to it first, since Fence sets its own, and on Linux
+makes `/tmp` read-only so a write there fails at once instead of vanishing
+by the next call. A file a call leaves in `$TMPDIR` is there for the
+session's next call; the directory is removed when the session ends.
 
 The agent holds the runtime in use (`agent/src/tools/place.rs`) and asks
 whether it can contain a call. It is set at start from `[sandbox] fence`

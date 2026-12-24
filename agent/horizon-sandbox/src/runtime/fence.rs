@@ -73,7 +73,11 @@ impl SandboxRuntime for FenceRuntime {
         let settings = file.into_temp_path();
         // Fence sets its own `TMPDIR` inside; the script sets it back.
         let script = match &containment.temp_dir {
-            Some(dir) => format!("export TMPDIR={}\n{script}", shell_quote(dir)),
+            Some(dir) => format!(
+                "export TMPDIR={}\n{}{script}",
+                shell_quote(dir),
+                tmp_unwritable()
+            ),
             None => script.to_string(),
         };
         let mut command = Command::new(&self.binary);
@@ -99,6 +103,20 @@ impl SandboxRuntime for FenceRuntime {
         }
         hosts
     }
+}
+
+/// Fence mounts a fresh tmpfs at `/tmp` for each call on Linux, so a file
+/// written there is gone by the next call. Read-only, the write fails at
+/// once; the command's persistent temporary directory is `$TMPDIR`. On
+/// macOS `/tmp` is the host's directory, which the sandbox already denies.
+#[cfg(target_os = "linux")]
+fn tmp_unwritable() -> &'static str {
+    "chmod 555 /tmp 2>/dev/null || true\n"
+}
+
+#[cfg(not(target_os = "linux"))]
+fn tmp_unwritable() -> &'static str {
+    ""
 }
 
 /// Fence's settings for one call. Fence's own command deny list is off: what

@@ -224,3 +224,28 @@ fn a_temp_dir_is_the_calls_tmpdir_and_keeps_its_files_across_calls() {
     );
     assert_eq!(second.stdout.trim(), "kept", "{}", second.stderr);
 }
+
+#[test]
+fn a_write_to_tmp_fails_instead_of_vanishing_by_the_next_call() {
+    let (_workspace, root) = workspace();
+    let (_temp, temp) = workspace();
+    let containment = Containment {
+        temp_dir: Some(temp.clone()),
+        ..Containment::default()
+    };
+    let name = format!("horizon-fence-tmp-{}.txt", std::process::id());
+
+    let run = run(
+        &containment,
+        &root,
+        &format!("echo gone > /tmp/{name}; echo tmp=$?"),
+    );
+
+    assert!(
+        run.stdout.contains("tmp=1"),
+        "{}\n{}",
+        run.stdout,
+        run.stderr
+    );
+    assert!(!Path::new(&format!("/tmp/{name}")).exists());
+}

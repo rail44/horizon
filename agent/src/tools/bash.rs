@@ -605,9 +605,11 @@ impl Group for Shell {
              pass `run_in_background: true`. A background job's output goes to a file, you \
              are told when it ends (do not poll it), and `bash_stop` stops it. Runs in a \
              sandbox: it writes only the workspace (not its \
-             `.git/hooks` or `.git/config`) and its $TMPDIR, kept for the session, and \
-             reaches only the session's allowed hosts. A blocked write fails with \"Read-only \
-             file system\"; a blocked host fails through the proxy (403) and is listed in \
+             `.git/hooks` or `.git/config`) and its $TMPDIR, kept for the session; write \
+             temporary files to $TMPDIR, not /tmp: /tmp is not kept across calls and is \
+             read-only in the sandbox. It reaches only the session's allowed hosts. A blocked \
+             write fails with \"Read-only file system\", or a permission error for /tmp; a \
+             blocked host fails through the proxy (403) and is listed in \
              `refused_hosts`. For a host the call needs, pass it in `domains` (approved for \
              that call only). Only when the sandbox itself is the obstacle, rerun with \
              `outside_sandbox: true`, which needs approval. A non-zero exit code is a normal \

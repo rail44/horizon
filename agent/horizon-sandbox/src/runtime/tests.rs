@@ -28,6 +28,50 @@ fn containment_becomes_fence_settings() {
 }
 
 #[test]
+fn a_call_with_a_temp_dir_makes_tmp_unwritable_before_the_script() {
+    let scratch = tempfile::tempdir().unwrap();
+    let containment = Containment {
+        temp_dir: Some("/run/tmp/session".into()),
+        ..Containment::default()
+    };
+    let contained = FenceRuntime::new("fence")
+        .contain("echo hi", &containment, scratch.path())
+        .unwrap();
+    let script = contained
+        .command
+        .get_args()
+        .last()
+        .expect("the script is the last argument")
+        .to_string_lossy()
+        .into_owned();
+
+    assert!(
+        script.starts_with("export TMPDIR='/run/tmp/session'\n"),
+        "{script}"
+    );
+    #[cfg(target_os = "linux")]
+    assert!(script.contains("\nchmod 555 /tmp"), "{script}");
+    assert!(script.ends_with("echo hi"), "{script}");
+}
+
+#[test]
+fn a_call_without_a_temp_dir_leaves_the_runtimes_tmpdir_alone() {
+    let scratch = tempfile::tempdir().unwrap();
+    let contained = FenceRuntime::new("fence")
+        .contain("echo hi", &Containment::default(), scratch.path())
+        .unwrap();
+    let script = contained
+        .command
+        .get_args()
+        .last()
+        .expect("the script is the last argument")
+        .to_string_lossy()
+        .into_owned();
+
+    assert_eq!(script, "echo hi");
+}
+
+#[test]
 fn an_empty_containment_writes_nothing_and_reaches_nothing() {
     assert_eq!(
         settings(&Containment::default()),
