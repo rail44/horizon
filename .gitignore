@@ -16,6 +16,8 @@
 
 # Playwright MCP page-snapshot debris (session tooling output, never project content)
 .playwright-mcp/
+# heaptrack's profile of a running Horizon (session tooling output, never project content)
+/heaptrack.*
 # A spike is its own workspace, with its own target/.
 /spikes/*/target/
 /plugins/web/engine/target/
