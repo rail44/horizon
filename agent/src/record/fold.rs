@@ -25,9 +25,10 @@ pub(crate) struct Folded {
     /// What the last request used; `None` once the conversation was
     /// replaced after it.
     pub(crate) usage: Option<ProviderUsage>,
-    /// Whether `usage` came after the model was last switched. A usage
-    /// from before a `model_change` names the model the session left.
-    pub(crate) usage_current: bool,
+    /// The model the last response named, when it came after the model was
+    /// last switched. A replaced conversation keeps it: only the token
+    /// accounting is dropped.
+    observed: Option<String>,
     /// The characters clearing took out of what the model is sent since
     /// that request.
     pub(crate) cleared_chars: usize,
@@ -53,13 +54,10 @@ impl Folded {
             .map(|(_, value)| value)
     }
 
-    /// The model the last request named, when that request came after the
-    /// model was last switched.
+    /// The model the last response named, when it came after the model was
+    /// last switched.
     pub(crate) fn observed_model(&self) -> Option<&str> {
-        self.usage
-            .as_ref()
-            .filter(|_| self.usage_current)
-            .map(|usage| usage.model.as_str())
+        self.observed.as_deref()
     }
 }
 
@@ -70,7 +68,7 @@ pub(crate) fn fold(lines: &[Line]) -> Folded {
     let mut sections: Vec<(String, String)> = Vec::new();
     let mut started_with = None;
     let mut usage = None;
-    let mut usage_current = true;
+    let mut observed = None;
     let mut cleared_chars = 0;
     let mut model = None;
     let mut effort = None;
@@ -104,7 +102,6 @@ pub(crate) fn fold(lines: &[Line]) -> Folded {
             Entry::Replace { conversation } => {
                 messages = conversation.clone();
                 usage = None;
-                usage_current = false;
                 cleared_chars = 0;
             }
             Entry::Prompt { sections: patch } => {
@@ -118,7 +115,7 @@ pub(crate) fn fold(lines: &[Line]) -> Folded {
                 model: id,
             } => {
                 model = Some((provider.clone(), id.clone()));
-                usage_current = false;
+                observed = None;
             }
             Entry::ThinkingLevelChange { level } => effort = Some(level.clone()),
             Entry::OptionChange { config_id, value } => {
@@ -128,7 +125,7 @@ pub(crate) fn fold(lines: &[Line]) -> Folded {
             Entry::Unknown => {}
             Entry::Usage { usage: used } => {
                 usage = Some((**used).clone());
-                usage_current = true;
+                observed = Some(used.model.clone());
                 cleared_chars = 0;
             }
         }
@@ -138,7 +135,7 @@ pub(crate) fn fold(lines: &[Line]) -> Folded {
         sections,
         started_with: started_with.unwrap_or_default(),
         usage,
-        usage_current,
+        observed,
         cleared_chars,
         model,
         effort,

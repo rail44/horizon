@@ -1,5 +1,8 @@
 use std::fs;
 
+use oi_kit_agent::operation::Operation;
+use oi_kit_provider_types::conversation::Conversation;
+
 use super::*;
 
 /// A repository at `dir/repo` with a level `app` below its top, and a home.
@@ -108,4 +111,47 @@ fn instructions_over_the_budget_are_cut_and_say_where_the_rest_is() {
         roomy.contains("the app's") && !roomy.contains("cut here"),
         "{roomy}"
     );
+}
+
+struct Observed(Option<&'static str>);
+
+impl ObservedModel for Observed {
+    fn observed_model(&self) -> Option<&str> {
+        self.0
+    }
+}
+
+async fn read(repository: &Repository, observed: Option<&'static str>) -> String {
+    let parts = Operation::<Observed, ()>::prompt_parts(
+        repository,
+        &Observed(observed),
+        &Conversation::empty(),
+    )
+    .await
+    .unwrap();
+    parts
+        .into_iter()
+        .find_map(|(name, text)| (name == SECTION).then_some(text))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn the_section_is_read_again_only_when_the_window_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (repo, app, home) = layout(dir.path());
+    let file = repo.join("AGENTS.md");
+    fs::write(&file, "one\n").unwrap();
+    let prompting = Arc::new(Prompting::new(Some(home), vec![repo]));
+    let window = Arc::new(Window::new("auto", None, None, None, "openai".into()));
+    let repository = Repository::read(prompting, &app, window);
+    let first = read(&repository, None).await;
+    assert!(first.contains("one"), "{first}");
+    fs::write(&file, "two\n").unwrap();
+    let second = read(&repository, None).await;
+    assert!(
+        second.contains("one") && !second.contains("two"),
+        "{second}"
+    );
+    let third = read(&repository, Some("gpt-4o")).await;
+    assert!(third.contains("two") && !third.contains("one"), "{third}");
 }

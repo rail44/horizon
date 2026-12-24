@@ -233,3 +233,29 @@ fn a_usage_before_a_model_change_is_not_the_model_that_runs() {
         Some("new-actual")
     );
 }
+
+#[test]
+fn a_replaced_conversation_keeps_the_observed_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let record = Record::create(dir.path(), "s", Path::new("/")).unwrap();
+    record
+        .append([
+            Entry::Usage {
+                usage: Box::new(ProviderUsage::new("gpt-4o".into(), Usage::default())),
+            },
+            Entry::Replace {
+                conversation: Vec::new(),
+            },
+        ])
+        .unwrap();
+    let folded = fold(&record.lines().unwrap());
+    assert!(folded.usage.is_none());
+    assert_eq!(folded.observed_model(), Some("gpt-4o"));
+    record
+        .append([Entry::ModelChange {
+            provider: "p".into(),
+            model: "new".into(),
+        }])
+        .unwrap();
+    assert_eq!(fold(&record.lines().unwrap()).observed_model(), None);
+}

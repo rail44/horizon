@@ -7,7 +7,7 @@
 //! ([`Nested`]).
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::context::{CHARS_PER_TOKEN, ObservedModel, Window};
 use crate::prompting::Prompting;
@@ -136,6 +136,8 @@ pub(crate) struct Repository {
     prompting: Arc<Prompting>,
     root: PathBuf,
     window: Arc<Window>,
+    /// The window the section was rendered for, and the section.
+    rendered: Mutex<Option<(Option<usize>, Option<String>)>>,
 }
 
 impl Repository {
@@ -146,6 +148,7 @@ impl Repository {
             prompting,
             root: root.to_path_buf(),
             window,
+            rendered: Mutex::new(None),
         }
     }
 }
@@ -169,7 +172,18 @@ where
             .window
             .tokens_for_session(session.observed_model())
             .await;
-        Ok((section(&self.prompting, &self.root, window).into_iter())
+        let rendered = {
+            let mut cached = self.rendered.lock().unwrap_or_else(PoisonError::into_inner);
+            match cached.as_ref() {
+                Some((at, text)) if *at == window => text.clone(),
+                _ => {
+                    let text = section(&self.prompting, &self.root, window);
+                    *cached = Some((window, text.clone()));
+                    text
+                }
+            }
+        };
+        Ok((rendered.into_iter())
             .map(|text| (SECTION.to_string(), text))
             .collect())
     }
