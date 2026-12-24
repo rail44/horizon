@@ -30,8 +30,6 @@ pub(crate) struct Turn<'a> {
     pub(crate) run: &'a Run,
     /// The session's record as the turn starts.
     pub(crate) folded: Folded,
-    /// The model's window in tokens, when it is known.
-    pub(crate) window: Option<usize>,
 }
 
 /// One step of a turn.
@@ -83,9 +81,9 @@ pub(crate) fn steps<'a>(turn: &Turn<'a>) -> Vec<TurnStep<'a>> {
         Some(Step::Operation(Arc::new(tools))),
         client_tools::step(turn),
         Some(Step::Operation(Arc::new(instructions::Repository::read(
-            prompting,
+            prompting.clone(),
             &root,
-            turn.window,
+            run.model.window.clone(),
         )))),
         skills::step(turn),
         Some(Step::Operation(
@@ -93,7 +91,7 @@ pub(crate) fn steps<'a>(turn: &Turn<'a>) -> Vec<TurnStep<'a>> {
         )),
         Some(Step::Operation(Arc::new(instructions::Nested::new(
             prompting.clone(),
-            turn.window,
+            run.model.window.clone(),
         )))),
         Some(Step::Operation(Arc::new(JobReports))),
         Some(Step::Operation(Arc::new(worktree::Note))),

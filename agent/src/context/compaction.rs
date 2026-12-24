@@ -28,7 +28,10 @@ use oi_kit_provider_types::conversation::message::{
 };
 use rmcp::model::Role;
 
-use super::{CHARS_PER_TOKEN, COMPACTION_RESERVE, COMPACTION_TAIL, Chars, message_chars};
+use super::{
+    CHARS_PER_TOKEN, COMPACTION_RESERVE, COMPACTION_TAIL, Chars, ObservedModel, Window,
+    message_chars,
+};
 
 /// How many requests refused as too long one turn recovers from.
 const RECOVERIES: usize = 2;
@@ -37,14 +40,14 @@ const RECOVERIES: usize = 2;
 /// summarizing with `model`.
 pub(crate) struct Compaction {
     model: Arc<dyn CompactionModel>,
-    window: usize,
+    window: Arc<Window>,
     reserve: usize,
     tail: usize,
     templates: Templates,
 }
 
 impl Compaction {
-    pub(crate) fn new(model: Arc<dyn CompactionModel>, window: usize) -> Self {
+    pub(crate) fn new(model: Arc<dyn CompactionModel>, window: Arc<Window>) -> Self {
         Self {
             model,
             window,
@@ -65,7 +68,7 @@ impl Compaction {
         Self {
             reserve,
             tail,
-            ..Self::new(model, window)
+            ..Self::new(model, Arc::new(Window::known(Some(window))))
         }
     }
 }
@@ -73,7 +76,7 @@ impl Compaction {
 #[async_trait]
 impl<S, E> Operation<S, E> for Compaction
 where
-    S: MachineSession + Send + Sync + 'static,
+    S: MachineSession + ObservedModel + Send + Sync + 'static,
     E: InferenceEffect + From<ConversationEffect>,
 {
     fn name(&self) -> &'static str {
@@ -86,6 +89,13 @@ where
         conversation: &Conversation,
         emit: &Emitter,
     ) -> Result<OperationResult<E>> {
+        let Some(window) = self
+            .window
+            .tokens_for_session(session.observed_model())
+            .await
+        else {
+            return not_applicable();
+        };
         let recovering =
             trailing_error(conversation) == Some(MessageErrorKind::ContextLengthExceeded);
         if recovering {
@@ -98,9 +108,9 @@ where
                 return not_applicable();
             }
         } else {
-            let threshold = super::threshold(self.window, self.reserve);
+            let threshold = super::threshold(window, self.reserve);
             let over =
-                proactive_compaction_tokens(session, conversation, &Chars, self.window, threshold)
+                proactive_compaction_tokens(session, conversation, &Chars, window, threshold)
                     .await?;
             if over.is_none()
                 || !replied_since_summary(conversation.messages())
@@ -249,19 +259,22 @@ fn waits_for_results(messages: &[Message]) -> bool {
 }
 
 impl Compaction {
-    /// Its step for `turn`: when the window is known and compaction is on,
-    /// summarizing with the session's own model.
+    /// Its step for `turn`: when compaction is on, summarizing with the
+    /// session's own model.
     pub(crate) fn step<'a>(
         turn: &crate::assembly::Turn<'a>,
     ) -> Option<crate::assembly::TurnStep<'a>> {
-        let window = turn.window.filter(|_| turn.run.context.compaction)?;
+        if !turn.run.context.compaction {
+            return None;
+        }
         let model = &turn.run.model;
         let summarizer = Arc::new(oi_kit_context_management::ProviderModel::new(
             model.provider.clone(),
             model.config.clone(),
         ));
         Some(oi_kit_agent::machine::Step::Operation(Arc::new(Self::new(
-            summarizer, window,
+            summarizer,
+            model.window.clone(),
         ))))
     }
 }

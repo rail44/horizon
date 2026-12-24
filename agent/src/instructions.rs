@@ -7,8 +7,9 @@
 //! ([`Nested`]).
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use crate::context::CHARS_PER_TOKEN;
+use crate::context::{CHARS_PER_TOKEN, ObservedModel, Window};
 use crate::prompting::Prompting;
 
 mod nested;
@@ -132,15 +133,19 @@ mod tests;
 /// The instructions of the levels where a session works, as a step: the
 /// section of the system prompt [`section`] makes, read when the step is.
 pub(crate) struct Repository {
-    section: Option<String>,
+    prompting: Arc<Prompting>,
+    root: PathBuf,
+    window: Arc<Window>,
 }
 
 impl Repository {
-    /// The step of a session working in `root`, for a window of `window`
-    /// tokens.
-    pub(crate) fn read(prompting: &Prompting, root: &Path, window: Option<usize>) -> Self {
+    /// The step of a session working in `root`, whose window is found by
+    /// `window`.
+    pub(crate) fn read(prompting: Arc<Prompting>, root: &Path, window: Arc<Window>) -> Self {
         Self {
-            section: section(prompting, root, window),
+            prompting,
+            root: root.to_path_buf(),
+            window,
         }
     }
 }
@@ -148,7 +153,7 @@ impl Repository {
 #[async_trait::async_trait]
 impl<S, E> oi_kit_agent::operation::Operation<S, E> for Repository
 where
-    S: Send + Sync + 'static,
+    S: ObservedModel + Send + Sync + 'static,
     E: Send + 'static,
 {
     fn name(&self) -> &'static str {
@@ -157,10 +162,14 @@ where
 
     async fn prompt_parts(
         &self,
-        _session: &S,
+        session: &S,
         _conversation: &oi_kit_provider_types::conversation::Conversation,
     ) -> anyhow::Result<Vec<(String, String)>> {
-        Ok((self.section.clone().into_iter())
+        let window = self
+            .window
+            .tokens_for_session(session.observed_model())
+            .await;
+        Ok((section(&self.prompting, &self.root, window).into_iter())
             .map(|text| (SECTION.to_string(), text))
             .collect())
     }

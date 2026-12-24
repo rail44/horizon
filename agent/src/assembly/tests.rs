@@ -68,12 +68,11 @@ fn run(judging: bool, context: crate::config::Context) -> Run {
     }
 }
 
-fn turn<'a>(store: &'a Store, run: &'a Run, window: Option<usize>) -> Turn<'a> {
+fn turn<'a>(store: &'a Store, run: &'a Run) -> Turn<'a> {
     Turn {
         store,
         run,
         folded: fold(&store.record.lines().unwrap()),
-        window,
     }
 }
 
@@ -85,17 +84,15 @@ fn context(clearing: bool, compaction: bool) -> crate::config::Context {
 }
 
 #[test]
-fn clearing_and_compaction_run_only_with_a_known_window_and_as_the_settings_have_them() {
+fn clearing_and_compaction_steps_are_given_as_the_settings_have_them() {
     let dir = tempfile::tempdir().unwrap();
     let store = store(dir.path(), record(dir.path(), false, &[]));
     let both = run(false, context(true, true));
-    assert!(Clearing::step(&turn(&store, &both, None)).is_none());
-    assert!(Compaction::step(&turn(&store, &both, None)).is_none());
-    assert!(Clearing::step(&turn(&store, &both, Some(1000))).is_some());
-    assert!(Compaction::step(&turn(&store, &both, Some(1000))).is_some());
+    assert!(Clearing::step(&turn(&store, &both)).is_some());
+    assert!(Compaction::step(&turn(&store, &both)).is_some());
     let neither = run(false, context(false, false));
-    assert!(Clearing::step(&turn(&store, &neither, Some(1000))).is_none());
-    assert!(Compaction::step(&turn(&store, &neither, Some(1000))).is_none());
+    assert!(Clearing::step(&turn(&store, &neither)).is_none());
+    assert!(Compaction::step(&turn(&store, &neither)).is_none());
 }
 
 #[test]
@@ -103,10 +100,10 @@ fn a_session_a_person_started_is_given_the_task_tools_and_a_child_is_not() {
     let dir = tempfile::tempdir().unwrap();
     let run = run(false, context(false, false));
     let started = store(dir.path(), record(dir.path(), false, &[]));
-    assert!(task::tools(&turn(&started, &run, None)).is_some());
+    assert!(task::tools(&turn(&started, &run)).is_some());
     let other = tempfile::tempdir().unwrap();
     let child = store(other.path(), record(other.path(), true, &[]));
-    assert!(task::tools(&turn(&child, &run, None)).is_none());
+    assert!(task::tools(&turn(&child, &run)).is_none());
 }
 
 #[test]
@@ -114,9 +111,9 @@ fn the_continuation_check_runs_with_a_decision_model_unless_turned_off_or_on_a_c
     let dir = tempfile::tempdir().unwrap();
     let started = store(dir.path(), record(dir.path(), false, &[]));
     let without = run(false, context(false, false));
-    assert!(continuation::step(&turn(&started, &without, None)).is_none());
+    assert!(continuation::step(&turn(&started, &without)).is_none());
     let with = run(true, context(false, false));
-    assert!(continuation::step(&turn(&started, &with, None)).is_some());
+    assert!(continuation::step(&turn(&started, &with)).is_some());
 
     let off_dir = tempfile::tempdir().unwrap();
     let off = record(
@@ -125,11 +122,11 @@ fn the_continuation_check_runs_with_a_decision_model_unless_turned_off_or_on_a_c
         &[(continuation::SETTING, Value::Bool(false))],
     );
     let off = store(off_dir.path(), off);
-    assert!(continuation::step(&turn(&off, &with, None)).is_none());
+    assert!(continuation::step(&turn(&off, &with)).is_none());
 
     let child_dir = tempfile::tempdir().unwrap();
     let child = store(child_dir.path(), record(child_dir.path(), true, &[]));
-    assert!(continuation::step(&turn(&child, &with, None)).is_none());
+    assert!(continuation::step(&turn(&child, &with)).is_none());
 }
 
 #[test]
@@ -137,9 +134,9 @@ fn the_judge_decides_first_only_in_auto() {
     let dir = tempfile::tempdir().unwrap();
     let started = store(dir.path(), record(dir.path(), false, &[]));
     let without = run(false, context(false, false));
-    assert!(approval::judge(&turn(&started, &without, None)).is_none());
+    assert!(approval::judge(&turn(&started, &without)).is_none());
     let with = run(true, context(false, false));
-    assert!(approval::judge(&turn(&started, &with, None)).is_some());
+    assert!(approval::judge(&turn(&started, &with)).is_some());
 
     let ask_dir = tempfile::tempdir().unwrap();
     let ask = record(
@@ -148,7 +145,7 @@ fn the_judge_decides_first_only_in_auto() {
         &[(approval::SETTING, Value::from(approval::ASK))],
     );
     let ask = store(ask_dir.path(), ask);
-    assert!(approval::judge(&turn(&ask, &with, None)).is_none());
+    assert!(approval::judge(&turn(&ask, &with)).is_none());
 }
 
 #[test]
@@ -157,7 +154,7 @@ fn the_approval_keeps_the_sessions_mode_for_its_tools() {
     let options = [(approval::SETTING, Value::from(approval::READ_ONLY))];
     let store = store(dir.path(), record(dir.path(), false, &options));
     let run = run(true, context(false, false));
-    let _ = approval::step(&turn(&store, &run, None), Vec::new());
+    let _ = approval::step(&turn(&store, &run), Vec::new());
     assert_eq!(store.data.get::<Mode>().as_deref(), Some(&Mode::ReadOnly));
 }
 
@@ -166,7 +163,7 @@ fn the_client_tools_run_only_when_the_session_was_given_servers() {
     let dir = tempfile::tempdir().unwrap();
     let store = store(dir.path(), record(dir.path(), false, &[]));
     let run = run(false, context(false, false));
-    assert!(client_tools::step(&turn(&store, &run, None)).is_none());
+    assert!(client_tools::step(&turn(&store, &run)).is_none());
 }
 
 #[test]

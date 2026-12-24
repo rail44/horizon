@@ -15,6 +15,15 @@ use tokio::sync::OnceCell;
 /// How long the listing is waited for before the catalog is asked.
 pub(crate) const LISTING_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// A session whose last response named a model.
+pub(crate) trait ObservedModel {
+    /// The model the last response named, when that response came after
+    /// the model was last switched.
+    fn observed_model(&self) -> Option<&str> {
+        None
+    }
+}
+
 /// Where a model's window is found, and the window once it was.
 pub(crate) struct Window {
     model: String,
@@ -73,6 +82,15 @@ impl Window {
             return self.tokens().await;
         }
         self.find(model).await
+    }
+
+    /// The window for the model a response named, else for the model
+    /// selected.
+    pub(crate) async fn tokens_for_session(&self, observed: Option<&str>) -> Option<usize> {
+        match observed {
+            Some(model) => self.tokens_for(model).await,
+            None => self.tokens().await,
+        }
     }
 
     async fn find(&self, model: &str) -> Option<usize> {

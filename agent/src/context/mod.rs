@@ -16,7 +16,7 @@ use oi_kit_provider_types::conversation::message::{Message, MessageContent, Tool
 
 pub(crate) use clearing::{Cleared, Clearing, cleared_copy};
 pub(crate) use compaction::Compaction;
-pub(crate) use window::Window;
+pub(crate) use window::{ObservedModel, Window};
 
 /// Characters counted as one token where a count is estimated.
 pub(crate) const CHARS_PER_TOKEN: usize = 4;

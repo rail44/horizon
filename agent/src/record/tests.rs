@@ -1,6 +1,7 @@
 use std::io::Write;
 
 use oi_kit_provider_types::conversation::message::Message;
+use oi_kit_provider_types::conversation::token_usage::{ProviderUsage, Usage};
 
 use super::*;
 
@@ -207,5 +208,28 @@ fn what_a_part_keeps_is_read_back_under_its_name_in_order() {
     assert_eq!(
         record.states_within("b", 1024),
         [serde_json::json!("other")]
+    );
+}
+
+#[test]
+fn a_usage_before_a_model_change_is_not_the_model_that_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let record = Record::create(dir.path(), "s", Path::new("/")).unwrap();
+    let usage = |model: &str| Entry::Usage {
+        usage: Box::new(ProviderUsage::new(model.into(), Usage::default())),
+    };
+    record.append([usage("old")]).unwrap();
+    assert_eq!(fold(&record.lines().unwrap()).observed_model(), Some("old"));
+    record
+        .append([Entry::ModelChange {
+            provider: "p".into(),
+            model: "new".into(),
+        }])
+        .unwrap();
+    assert_eq!(fold(&record.lines().unwrap()).observed_model(), None);
+    record.append([usage("new-actual")]).unwrap();
+    assert_eq!(
+        fold(&record.lines().unwrap()).observed_model(),
+        Some("new-actual")
     );
 }

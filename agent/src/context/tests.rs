@@ -129,6 +129,8 @@ impl MachineSession for Used {
     }
 }
 
+impl ObservedModel for Used {}
+
 enum Out {
     Cleared(Cleared),
 }

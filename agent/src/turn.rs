@@ -22,7 +22,7 @@ use oi_kit_agent::events::AgentEvent;
 use crate::Services;
 use crate::assembly::{self, Turn};
 use crate::client_tools::ClientTools;
-use crate::context::{CHARS_PER_TOKEN, Cleared};
+use crate::context::{CHARS_PER_TOKEN, Cleared, ObservedModel};
 use crate::decision::Decisions;
 use crate::parts::{Data, Show};
 use crate::provider::Model;
@@ -99,6 +99,12 @@ impl HasPlace for Loaded {
 
     fn client_tools(&self) -> Option<&Arc<ClientTools>> {
         self.client_tools.as_ref()
+    }
+}
+
+impl ObservedModel for Loaded {
+    fn observed_model(&self) -> Option<&str> {
+        self.folded.observed_model()
     }
 }
 
@@ -483,16 +489,7 @@ pub(crate) async fn run(
     emit: &Emitter,
 ) -> Result<Loaded> {
     let folded = fold(&store.record.lines()?);
-    let window = match folded.usage.as_ref().map(|usage| usage.model.as_str()) {
-        Some(model) => run.model.window.tokens_for(model).await,
-        None => run.model.window.tokens().await,
-    };
-    let turn = assembly::Turn {
-        store,
-        run,
-        folded,
-        window,
-    };
+    let turn = assembly::Turn { store, run, folded };
     let steps = assembly::steps(&turn);
     StateMachine::new(steps, cancel)
         .run(store, &store.id, emit)

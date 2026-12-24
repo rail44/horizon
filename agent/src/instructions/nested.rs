@@ -19,6 +19,7 @@ use oi_kit_provider_types::conversation::message::Message;
 use serde_json::{Map, Value};
 
 use super::{File, budget, project_file, put_together};
+use crate::context::{ObservedModel, Window};
 use crate::prompting::Prompting;
 use crate::reports::calls_unanswered;
 use crate::tools::{HasPlace, Reached};
@@ -35,11 +36,11 @@ pub(crate) const TAG: &str = "instructions";
 /// `window` tokens.
 pub(crate) struct Nested {
     prompting: Arc<Prompting>,
-    window: Option<usize>,
+    window: Arc<Window>,
 }
 
 impl Nested {
-    pub(crate) fn new(prompting: Arc<Prompting>, window: Option<usize>) -> Self {
+    pub(crate) fn new(prompting: Arc<Prompting>, window: Arc<Window>) -> Self {
         Self { prompting, window }
     }
 }
@@ -47,7 +48,7 @@ impl Nested {
 #[async_trait]
 impl<S, E> Operation<S, E> for Nested
 where
-    S: HasPlace + Send + Sync + 'static,
+    S: HasPlace + ObservedModel + Send + Sync + 'static,
     E: From<Message> + Send + 'static,
 {
     fn name(&self) -> &'static str {
@@ -74,7 +75,11 @@ where
         if files.is_empty() {
             return not_applicable();
         }
-        applied([E::from(message(&files, budget(self.window)))])
+        let window = self
+            .window
+            .tokens_for_session(session.observed_model())
+            .await;
+        applied([E::from(message(&files, budget(window)))])
     }
 }
 

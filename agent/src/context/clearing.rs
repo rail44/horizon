@@ -7,6 +7,7 @@
 //! record keeps it whole and the person still sees it.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use anyhow::Result;
 use async_trait::async_trait;
@@ -19,8 +20,8 @@ use rmcp::model::{CallToolResult, ContentBlock};
 use serde_json::Value;
 
 use super::{
-    CHARS_PER_TOKEN, CLEARING_FLOOR, CLEARING_RESERVE, CLEARING_TAIL, Chars, message_chars,
-    response_chars,
+    CHARS_PER_TOKEN, CLEARING_FLOOR, CLEARING_RESERVE, CLEARING_TAIL, Chars, ObservedModel, Window,
+    message_chars, response_chars,
 };
 use crate::text::cut;
 
@@ -38,14 +39,14 @@ pub(crate) struct Cleared {
 
 /// The clearing operation for a model whose window is `window` tokens.
 pub(crate) struct Clearing {
-    window: usize,
+    window: Arc<Window>,
     reserve: usize,
     tail: usize,
     floor: usize,
 }
 
 impl Clearing {
-    pub(crate) fn new(window: usize) -> Self {
+    pub(crate) fn new(window: Arc<Window>) -> Self {
         Self {
             window,
             reserve: CLEARING_RESERVE,
@@ -58,7 +59,7 @@ impl Clearing {
     #[cfg(test)]
     pub(crate) fn with(window: usize, reserve: usize, tail: usize, floor: usize) -> Self {
         Self {
-            window,
+            window: Arc::new(Window::known(Some(window))),
             reserve,
             tail,
             floor,
@@ -69,7 +70,7 @@ impl Clearing {
 #[async_trait]
 impl<S, E> Operation<S, E> for Clearing
 where
-    S: MachineSession + Send + Sync + 'static,
+    S: MachineSession + ObservedModel + Send + Sync + 'static,
     E: From<Cleared> + Send + 'static,
 {
     fn name(&self) -> &'static str {
@@ -82,10 +83,16 @@ where
         conversation: &Conversation,
         _emit: &Emitter,
     ) -> Result<OperationResult<E>> {
-        let threshold = super::threshold(self.window, self.reserve);
+        let Some(window) = self
+            .window
+            .tokens_for_session(session.observed_model())
+            .await
+        else {
+            return not_applicable();
+        };
+        let threshold = super::threshold(window, self.reserve);
         let over =
-            proactive_compaction_tokens(session, conversation, &Chars, self.window, threshold)
-                .await?;
+            proactive_compaction_tokens(session, conversation, &Chars, window, threshold).await?;
         if over.is_none() {
             return not_applicable();
         }
@@ -202,13 +209,14 @@ fn key_argument(arguments: &Value) -> Option<String> {
 }
 
 impl Clearing {
-    /// Its step for `turn`: when the window is known and clearing is on.
+    /// Its step for `turn`: when clearing is on.
     pub(crate) fn step<'a>(
         turn: &crate::assembly::Turn<'a>,
     ) -> Option<crate::assembly::TurnStep<'a>> {
-        let window = turn.window.filter(|_| turn.run.context.clearing)?;
-        Some(oi_kit_agent::machine::Step::Operation(std::sync::Arc::new(
-            Self::new(window),
-        )))
+        turn.run.context.clearing.then(|| {
+            oi_kit_agent::machine::Step::Operation(Arc::new(Self::new(
+                turn.run.model.window.clone(),
+            )))
+        })
     }
 }

@@ -1,6 +1,6 @@
 use std::sync::Mutex;
 
-use rmcp::model::{CallToolRequestParams, CallToolResult};
+use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock};
 use serde_json::json;
 
 use oi_kit_provider_types::base::{MessageStream, Provider, stream_from_single_message};
@@ -327,5 +327,202 @@ fn a_place_takes_new_grants_and_sandbox_keeping_its_root_temp_dir_and_versions()
             .data
             .get_or_default::<crate::approval::Allowed>()
             .primary()
+    );
+}
+
+/// A call of `fs_read` and its result, `chars` characters long.
+fn tool_pair(id: &str, chars: usize) -> [Message; 2] {
+    let request = CallToolRequestParams::new("fs_read")
+        .with_arguments(json!({ "path": "a.txt" }).as_object().unwrap().clone());
+    let result = CallToolResult::success(vec![ContentBlock::text("x".repeat(chars))]);
+    [
+        Message::assistant()
+            .with_tool_request(id, Ok(request))
+            .with_id(format!("ask-{id}")),
+        Message::user()
+            .with_tool_response(id, Ok(result))
+            .with_id(format!("got-{id}")),
+    ]
+}
+
+/// A provider whose first answer asks to read a file and whose later
+/// answers are text; every answer names `gpt-4o` in its usage.
+struct Routing {
+    calls: Mutex<usize>,
+}
+
+#[async_trait]
+impl Provider for Routing {
+    fn get_name(&self) -> &str {
+        "routing"
+    }
+
+    async fn stream(
+        &self,
+        _model_config: &ModelConfig,
+        _system: &str,
+        _messages: &[Message],
+        _tools: &[rmcp::model::Tool],
+    ) -> Result<MessageStream, ProviderError> {
+        let mut calls = self.calls.lock().unwrap();
+        *calls += 1;
+        let message = if *calls == 1 {
+            let request = CallToolRequestParams::new("fs_read")
+                .with_arguments(json!({ "path": "a.txt" }).as_object().unwrap().clone());
+            Message::assistant()
+                .with_tool_request("read", Ok(request))
+                .with_id("answer-1")
+        } else {
+            Message::assistant().with_text("done").with_id("answer-2")
+        };
+        Ok(stream_from_single_message(
+            message,
+            ProviderUsage::new(
+                "gpt-4o".into(),
+                Usage::new(Some(90_000), Some(0), Some(90_000)),
+            ),
+        ))
+    }
+}
+
+#[tokio::test]
+async fn an_alias_clears_its_context_in_the_run_its_first_response_names_a_model() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "x\n").unwrap();
+    let record = Record::create(dir.path(), "s", dir.path()).unwrap();
+    let mut entries = vec![
+        Entry::Prompt {
+            sections: first_sections(dir.path()),
+        },
+        Entry::Message {
+            message: Message::user().with_text("go").with_id("q"),
+        },
+    ];
+    for message in tool_pair("old", 80_000)
+        .into_iter()
+        .chain(tool_pair("recent", 70_000))
+    {
+        entries.push(Entry::Message { message });
+    }
+    record.append(entries).unwrap();
+    let provider = Arc::new(Routing {
+        calls: Mutex::new(0),
+    });
+    let model = Model {
+        provider,
+        config: ModelConfig::new("auto"),
+        window: Arc::new(crate::context::Window::new(
+            "auto",
+            None,
+            None,
+            None,
+            "openai".into(),
+        )),
+    };
+    let store = Store::new(
+        "s",
+        record.clone(),
+        crate::tools::place::Places::for_test(dir.path()),
+        dir.path(),
+        assembly::data(&record, dir.path()),
+        None,
+    );
+    let (events, _heard) = tokio::sync::mpsc::unbounded_channel();
+    let cancel = CancellationToken::new();
+    let emit = Emitter::new(events, cancel.clone());
+    let run = Run {
+        model,
+        decisions: None,
+        tasks: None,
+        context: crate::config::Context::default(),
+        services: crate::Services::default(),
+        show: Arc::new(|_| {}),
+    };
+    super::run(&store, &run, cancel, &emit).await.unwrap();
+    assert!(
+        record.lines().unwrap().iter().any(|line| matches!(
+            &line.entry,
+            Entry::MessageEdit {
+                edit: MessageEdit::Cleared { .. },
+                ..
+            }
+        )),
+        "clearing did not run"
+    );
+}
+
+#[tokio::test]
+async fn a_model_switch_does_not_take_the_window_of_the_previous_models_usage() {
+    let dir = tempfile::tempdir().unwrap();
+    let record = Record::create(dir.path(), "s", dir.path()).unwrap();
+    let mut entries = vec![
+        Entry::Prompt {
+            sections: first_sections(dir.path()),
+        },
+        Entry::Message {
+            message: Message::user().with_text("go").with_id("q"),
+        },
+    ];
+    for message in tool_pair("old", 80_000)
+        .into_iter()
+        .chain(tool_pair("recent", 70_000))
+    {
+        entries.push(Entry::Message { message });
+    }
+    entries.push(Entry::Usage {
+        usage: Box::new(ProviderUsage::new(
+            "gpt-4o".into(),
+            Usage::new(Some(90_000), Some(0), Some(90_000)),
+        )),
+    });
+    entries.push(Entry::ModelChange {
+        provider: "p".into(),
+        model: "auto".into(),
+    });
+    record.append(entries).unwrap();
+    let provider = Arc::new(Answering {
+        answer: "done",
+        systems: Mutex::default(),
+    });
+    let model = Model {
+        provider,
+        config: ModelConfig::new("auto"),
+        window: Arc::new(crate::context::Window::new(
+            "auto",
+            None,
+            None,
+            None,
+            "openai".into(),
+        )),
+    };
+    let store = Store::new(
+        "s",
+        record.clone(),
+        crate::tools::place::Places::for_test(dir.path()),
+        dir.path(),
+        assembly::data(&record, dir.path()),
+        None,
+    );
+    let (events, _heard) = tokio::sync::mpsc::unbounded_channel();
+    let cancel = CancellationToken::new();
+    let emit = Emitter::new(events, cancel.clone());
+    let run = Run {
+        model,
+        decisions: None,
+        tasks: None,
+        context: crate::config::Context::default(),
+        services: crate::Services::default(),
+        show: Arc::new(|_| {}),
+    };
+    super::run(&store, &run, cancel, &emit).await.unwrap();
+    assert!(
+        !record.lines().unwrap().iter().any(|line| matches!(
+            &line.entry,
+            Entry::MessageEdit {
+                edit: MessageEdit::Cleared { .. },
+                ..
+            }
+        )),
+        "clearing used the previous model's window"
     );
 }

@@ -28,6 +28,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::sync::Arc;
 
+use crate::context::{ObservedModel, Window};
 use crate::prompting::Prompting;
 use crate::text::cut;
 use crate::tools::HasPlace;
@@ -433,7 +434,12 @@ pub(crate) fn step<'a>(turn: &crate::assembly::Turn<'a>) -> Option<crate::assemb
             description: format!("{}: {}", unread.path.display(), unread.why),
         });
     }
-    let skills = Skills::new(&scan.skills, place.root(), prompting.clone(), turn.window)?;
+    let skills = Skills::new(
+        &scan.skills,
+        place.root(),
+        prompting.clone(),
+        turn.run.model.window.clone(),
+    )?;
     Some(oi_kit_agent::machine::Step::Operation(Arc::new(skills)))
 }
 
@@ -445,21 +451,25 @@ mod tests;
 /// of them as the step's section of the system prompt.
 pub(crate) struct Skills<S: 'static> {
     loading: SkillOperation<'static, S>,
-    section: String,
+    skills: Vec<Skill>,
+    root: PathBuf,
+    window: Arc<Window>,
 }
 
 impl<S: HasPlace + Send + Sync + 'static> Skills<S> {
-    /// The step for `skills`, listed from `root` within a window of `window` tokens,
+    /// The step for `skills`, listed from `root` within the session's window,
     /// loaded again as `prompting` finds them; `None` when there are none.
     pub(crate) fn new(
         skills: &[Skill],
         root: &Path,
         prompting: Arc<Prompting>,
-        window: Option<usize>,
+        window: Arc<Window>,
     ) -> Option<Self> {
-        Some(Self {
+        (!skills.is_empty()).then(|| Self {
             loading: SkillOperation::new(Arc::new(Found { prompting })),
-            section: section(skills, root, window)?,
+            skills: skills.to_vec(),
+            root: root.to_path_buf(),
+            window,
         })
     }
 }
@@ -467,7 +477,7 @@ impl<S: HasPlace + Send + Sync + 'static> Skills<S> {
 #[async_trait]
 impl<S, E> Operation<S, E> for Skills<S>
 where
-    S: HasPlace + Send + Sync + 'static,
+    S: HasPlace + ObservedModel + Send + Sync + 'static,
     E: From<ConversationEffect> + Send + 'static,
 {
     fn name(&self) -> &'static str {
@@ -484,10 +494,16 @@ where
 
     async fn prompt_parts(
         &self,
-        _session: &S,
+        session: &S,
         _conversation: &Conversation,
     ) -> Result<Vec<(String, String)>> {
-        Ok(vec![(SECTION.to_string(), self.section.clone())])
+        let window = self
+            .window
+            .tokens_for_session(session.observed_model())
+            .await;
+        Ok((section(&self.skills, &self.root, window).into_iter())
+            .map(|text| (SECTION.to_string(), text))
+            .collect())
     }
 
     async fn finalize_cancellation(
