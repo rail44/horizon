@@ -392,6 +392,8 @@ fn prepare(command: &mut Command, cwd: &Path, sandboxed: bool) {
     // Read-only Git commands such as `status` would otherwise refresh the
     // index on the side.
     command.env("GIT_OPTIONAL_LOCKS", "0");
+    // The command's messages in English, whatever the host's locale.
+    command.env("LC_MESSAGES", "C");
     if sandboxed {
         // Housekeeping Git would start in the background writes where the
         // sandbox does not let it.

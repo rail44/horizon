@@ -227,6 +227,29 @@ async fn bash_runs_in_the_workspace_and_tells_how_it_ended() {
 }
 
 #[tokio::test]
+async fn a_bash_calls_messages_are_in_english_whatever_the_hosts_locale() {
+    let (_dir, place) = place();
+    let ran = call(&place, "bash", json!({"command": "echo $LC_MESSAGES"}))
+        .await
+        .to_json();
+    assert_eq!(ran["output"].as_str().unwrap().trim(), "C", "{ran}");
+    let missing = call(
+        &place,
+        "bash",
+        json!({"command": "ls /no-such-path-of-horizons"}),
+    )
+    .await
+    .to_json();
+    assert!(
+        missing["output"]
+            .as_str()
+            .unwrap()
+            .contains("No such file or directory"),
+        "{missing}"
+    );
+}
+
+#[tokio::test]
 async fn a_cancelled_bash_call_ends_its_process_group() {
     let (dir, place) = place();
     let marker = dir.path().join("still-running");
