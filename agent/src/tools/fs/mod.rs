@@ -257,16 +257,20 @@ impl Group for Files {
                 reach.changes = Some(CHANGES);
                 reach.writes_git_metadata =
                     safety::is_in_git_metadata(working, &path).then(|| path.clone());
-                reach.writes_primary_checkout = working.primary_read_only().then_some(path);
+                reach.writes_primary_checkout = (working.primary_read_only()
+                    && safety::writes_root(working, &path))
+                .then(|| path.clone());
             }
             FileCall::EditFiles(edits) => {
                 reach.changes = Some(CHANGES);
                 reach.writes_git_metadata = (edits.edits.iter())
                     .find(|edit| safety::is_in_git_metadata(working, &edit.path))
                     .map(|edit| edit.path.clone());
-                reach.writes_primary_checkout = (working.primary_read_only())
-                    .then(|| edits.edits.first().map(|edit| edit.path.clone()))
-                    .flatten();
+                reach.writes_primary_checkout = (edits.edits.iter())
+                    .find(|edit| {
+                        working.primary_read_only() && safety::writes_root(working, &edit.path)
+                    })
+                    .map(|edit| edit.path.clone());
             }
         }
         Some(reach)

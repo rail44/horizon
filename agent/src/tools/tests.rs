@@ -481,6 +481,51 @@ fn a_primary_checkout_is_written_only_once_a_person_allowed_it() {
 }
 
 #[test]
+fn a_write_to_the_sessions_temporary_directory_is_not_a_write_of_the_primary_checkout() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = repository(dir.path());
+    let temp = dir.path().join("tmp");
+    let place = Working::of(Place::new(
+        &repo,
+        place::Grants::default(),
+        Arc::new(place::NoSandbox),
+        temp,
+    ));
+    assert!(place.primary_read_only());
+
+    let scratch = place.temp_dir().unwrap().join("spike/probe/Cargo.toml");
+    let scratch_arg = scratch.to_string_lossy().into_owned();
+    let write = reach(
+        &place,
+        None,
+        "fs_write",
+        json!({ "path": scratch_arg, "content": "" }),
+    )
+    .unwrap();
+    assert!(write.writes_primary_checkout.is_none(), "{write:?}");
+    let edit = reach(
+        &place,
+        None,
+        "fs_edit",
+        json!({ "path": scratch_arg, "edits": [
+            { "old_string": "a", "new_string": "b" },
+        ] }),
+    )
+    .unwrap();
+    assert!(edit.writes_primary_checkout.is_none(), "{edit:?}");
+
+    // A write in the checkout itself still asks.
+    let write = reach(
+        &place,
+        None,
+        "fs_write",
+        json!({ "path": "b.txt", "content": "b" }),
+    )
+    .unwrap();
+    assert_eq!(write.writes_primary_checkout.as_deref(), Some("b.txt"));
+}
+
+#[test]
 fn a_worktrees_sandbox_writes_the_repositorys_common_git_directory_but_not_its_hooks() {
     let dir = tempfile::tempdir().unwrap();
     let repo = repository(dir.path());

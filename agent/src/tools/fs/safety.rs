@@ -48,6 +48,12 @@ enum Confinement {
     ReadableRoots,
 }
 
+fn in_temp_dir(place: &Place, resolved: &Path) -> bool {
+    (place.temp_dir())
+        .and_then(|dir| dir.canonicalize().ok())
+        .is_some_and(|dir| resolved.starts_with(dir))
+}
+
 fn within(place: &Place, resolved: &Path, confinement: Confinement) -> bool {
     if resolved.starts_with(place.root()) {
         return true;
@@ -56,9 +62,7 @@ fn within(place: &Place, resolved: &Path, confinement: Confinement) -> bool {
         Confinement::WorkspaceRoot => false,
         Confinement::ReadableRoots => {
             (place.grants().trees.iter()).any(|tree| resolved.starts_with(tree))
-                || (place.temp_dir())
-                    .and_then(|dir| dir.canonicalize().ok())
-                    .is_some_and(|dir| resolved.starts_with(dir))
+                || in_temp_dir(place, resolved)
         }
     }
 }
@@ -106,6 +110,14 @@ pub(in crate::tools) fn resolve_read_path(
 pub(in crate::tools) fn escapes_root(place: &Place, requested: &str) -> bool {
     canonicalize(requested, place.root())
         .is_ok_and(|resolved| !within(place, &resolved, Confinement::ReadableRoots))
+}
+
+/// Whether a write of `requested` lands inside the workspace root, and not
+/// in the session's temporary directory: the repository's primary checkout
+/// when the session works in it.
+pub(in crate::tools) fn writes_root(place: &Place, requested: &str) -> bool {
+    canonicalize(requested, place.root())
+        .is_ok_and(|resolved| resolved.starts_with(place.root()) && !in_temp_dir(place, &resolved))
 }
 
 /// Whether `requested` lands in the workspace root's own `.git` (a plain
