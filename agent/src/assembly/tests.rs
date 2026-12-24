@@ -130,6 +130,41 @@ fn the_continuation_check_runs_with_a_decision_model_unless_turned_off_or_on_a_c
 }
 
 #[test]
+fn the_continuation_check_does_not_run_while_background_work_runs() {
+    use crate::record::State;
+    use crate::tools::jobs::Kept;
+
+    let with = run(true, context(false, false));
+
+    let job_dir = tempfile::tempdir().unwrap();
+    let job = store(job_dir.path(), record(job_dir.path(), false, &[]));
+    job.record
+        .keep(State::of(
+            "jobs",
+            &Kept::JobStarted {
+                job: "job_1".to_string(),
+                command: "cargo test".to_string(),
+                log: "/tmp/job_1.log".to_string(),
+            },
+        ))
+        .unwrap();
+    assert!(continuation::step(&turn(&job, &with)).is_none());
+
+    let task_dir = tempfile::tempdir().unwrap();
+    let task = store(task_dir.path(), record(task_dir.path(), false, &[]));
+    task.record
+        .keep(State::of(
+            "jobs",
+            &Kept::TaskStarted {
+                task: "child".to_string(),
+                description: "check".to_string(),
+            },
+        ))
+        .unwrap();
+    assert!(continuation::step(&turn(&task, &with)).is_none());
+}
+
+#[test]
 fn the_judge_decides_first_only_in_auto() {
     let dir = tempfile::tempdir().unwrap();
     let started = store(dir.path(), record(dir.path(), false, &[]));

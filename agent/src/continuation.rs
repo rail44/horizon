@@ -22,8 +22,9 @@ use serde_json::{Value, json};
 
 use crate::decision::{Answer, Decisions, Question, Request};
 use crate::parts::{Set, Setting, SettingValue, Settings};
-use crate::record::{Folded, State};
+use crate::record::{Folded, Record, State, fold};
 use crate::text::cut;
+use crate::tools::jobs;
 
 const NAME: &str = "continuation";
 /// The note a continuation's message carries.
@@ -121,12 +122,30 @@ pub(crate) struct Verdict {
 /// The check over a decision model.
 pub(crate) struct Continuation {
     decisions: Arc<Decisions>,
+    record: Option<Record>,
 }
 
 impl Continuation {
     pub(crate) fn new(decisions: Arc<Decisions>) -> Self {
-        Self { decisions }
+        Self {
+            decisions,
+            record: None,
+        }
     }
+
+    /// The session's record, read when the check runs so that background
+    /// work started or ended during the turn is seen.
+    pub(crate) fn with_record(mut self, record: Record) -> Self {
+        self.record = Some(record);
+        self
+    }
+}
+
+/// Whether `folded` says the session waits for background work it started:
+/// a job or a task child that has started and not ended.
+pub(crate) fn waiting_for_background(folded: &Folded) -> bool {
+    let (jobs, tasks) = jobs::recorded(folded);
+    !jobs.is_empty() || !tasks.is_empty()
 }
 
 #[async_trait]
@@ -159,6 +178,16 @@ where
         // A reply with no text ends the turn. A decided reply is followed
         // by the check's own marker, so the turn does not end on it again.
         if reply.trim().is_empty() {
+            return not_applicable();
+        }
+        // A reply that ends the turn to wait for background work it started
+        // is the turn ending as it should: do not ask the model to go on.
+        let waiting = self.record.as_ref().is_some_and(|record| {
+            record
+                .lines()
+                .is_ok_and(|lines| waiting_for_background(&fold(&lines)))
+        });
+        if waiting {
             return not_applicable();
         }
         let so_far = continuations(turn);
@@ -280,14 +309,99 @@ fn question(model: &str, request: &str, reply: &str, calls: usize, so_far: usize
 }
 
 /// Its step for `turn`: when there is a decision model, the check is on,
-/// and the session is not a task's child, which does not go on past a
-/// reply of its own.
+/// the session is not a task's child, which does not go on past a reply of
+/// its own, and no background work it started is running.
 pub(crate) fn step<'a>(turn: &crate::assembly::Turn<'a>) -> Option<crate::assembly::TurnStep<'a>> {
     let decisions = turn.run.decisions.clone()?;
-    if !on(&turn.folded, true) || turn.is_child() {
+    if !on(&turn.folded, true) || turn.is_child() || waiting_for_background(&turn.folded) {
         return None;
     }
     Some(oi_kit_agent::machine::Step::Operation(Arc::new(
-        Continuation::new(decisions),
+        Continuation::new(decisions).with_record(turn.store.record.clone()),
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use tokio_util::sync::CancellationToken;
+
+    use super::*;
+    use crate::record::{Entry, Record, State, fold};
+    use crate::tools::jobs::Kept;
+    use crate::turn::Effect;
+
+    fn record_with_jobs(dir: &Path, kept: &[Kept]) -> Record {
+        let record = Record::create(dir, "s", dir).unwrap();
+        record
+            .append([
+                Entry::Message {
+                    message: Message::user().with_text("run the gate").with_id("q"),
+                },
+                Entry::Message {
+                    message: Message::assistant()
+                        .with_text(
+                            "The gate is running in the background; I'll report once it finishes.",
+                        )
+                        .with_id("a"),
+                },
+            ])
+            .unwrap();
+        for kept in kept {
+            record.keep(State::of("jobs", kept)).unwrap();
+        }
+        record
+    }
+
+    #[test]
+    fn a_job_or_task_child_that_has_not_ended_is_background_work_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let job_started = Kept::JobStarted {
+            job: "job_1".to_string(),
+            command: "cargo test".to_string(),
+            log: "/tmp/job_1.log".to_string(),
+        };
+        let job_ended = Kept::JobEnded {
+            job: "job_1".to_string(),
+        };
+        let task_started = Kept::TaskStarted {
+            task: "child".to_string(),
+            description: "check".to_string(),
+        };
+        let task_ended = Kept::TaskEnded {
+            task: "child".to_string(),
+        };
+
+        let record = record_with_jobs(dir.path(), &[job_started]);
+        assert!(waiting_for_background(&fold(&record.lines().unwrap())));
+        record.keep(State::of("jobs", &job_ended)).unwrap();
+        assert!(!waiting_for_background(&fold(&record.lines().unwrap())));
+
+        record.keep(State::of("jobs", &task_started)).unwrap();
+        assert!(waiting_for_background(&fold(&record.lines().unwrap())));
+        record.keep(State::of("jobs", &task_ended)).unwrap();
+        assert!(!waiting_for_background(&fold(&record.lines().unwrap())));
+    }
+
+    #[tokio::test]
+    async fn the_check_does_not_ask_the_decision_model_while_a_job_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let record = record_with_jobs(
+            dir.path(),
+            &[Kept::JobStarted {
+                job: "job_1".to_string(),
+                command: "cargo test".to_string(),
+                log: "/tmp/job_1.log".to_string(),
+            }],
+        );
+        let conversation = fold(&record.lines().unwrap()).conversation;
+        let continuation =
+            Continuation::new(Arc::new(Decisions::for_test())).with_record(record.clone());
+        let (events, _heard) = tokio::sync::mpsc::unbounded_channel();
+        let emit = Emitter::new(events, CancellationToken::new());
+        let result: OperationResult<Effect> =
+            continuation.run(&(), &conversation, &emit).await.unwrap();
+        assert!(matches!(result, OperationResult::NotApplicable));
+    }
 }
