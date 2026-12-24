@@ -51,6 +51,10 @@ pub enum Record {
     /// (Written before the prompt is sent, which is sent again if it is
     /// not in the session.)
     Prompted { step: String },
+    /// The session of `step`, which the flow is at, waits for a person to
+    /// approve what it asks to do. The session that started the flow is
+    /// told it once ([`Notice`]).
+    Waiting { step: String },
     /// The turn of `step` ended, the session's last message being `said`;
     /// or, where the flow had stopped there, the turn its session was
     /// answered in did, which is told again as the step's, and `answer` is
@@ -102,8 +106,12 @@ pub enum Record {
 pub struct Notice {
     /// Which of the flow's notices it is, from 1 on.
     pub nth: usize,
-    /// The step the flow stopped at, and why. None: it has finished.
+    /// The step the flow stopped at, and why. None: it has finished, or
+    /// waits for an approval.
     pub stopped: Option<(String, Why)>,
+    /// The step whose session waits for a person's approval. None where it
+    /// is not waiting for one.
+    pub waiting: Option<String>,
     /// What was said last before it.
     pub said: String,
 }
@@ -126,7 +134,8 @@ pub enum Why {
     /// (empty where it told nothing of it). The session is there to be
     /// answered, as the turn's end is not told.
     Erred { error: String },
-    /// The session, or telling how its turn ended, failed.
+    /// The session, or telling how its turn ended, failed; or the flow's
+    /// session was ended, or the flow was not carried out.
     Failed { error: String },
 }
 
@@ -312,6 +321,9 @@ pub struct Flow {
     routes: BTreeMap<String, Routed>,
     /// How many times each step has been run.
     runs: BTreeMap<String, u32>,
+    /// The steps whose session waiting for an approval has been noted, by
+    /// the run of the step it was noted in.
+    waiting: BTreeMap<String, u32>,
     /// The sessions that have ended, of the flow's own.
     closed: BTreeSet<String>,
     /// The last prompt sent to each session, by the session's name: its
@@ -361,6 +373,7 @@ impl Flow {
             sessions: BTreeMap::new(),
             routes: BTreeMap::new(),
             runs: BTreeMap::new(),
+            waiting: BTreeMap::new(),
             closed: BTreeSet::new(),
             asked: BTreeMap::new(),
             answers: Vec::new(),
@@ -400,6 +413,19 @@ impl Flow {
                 self.asked.insert(session, (self.marker(step), Some(0)));
                 self.places[at].state = State::Working;
             }
+            Record::Waiting { step } => {
+                let under_way = |state: &State| matches!(state, State::Working | State::Answered);
+                let Some(at) = self.place(step, under_way) else {
+                    return;
+                };
+                let run = self.runs(step);
+                if self.waiting.get(step) == Some(&run) {
+                    return;
+                }
+                self.waiting.insert(step.clone(), run);
+                let said = self.places[at].said().to_string();
+                self.owe(None, Some(step.clone()), said);
+            }
             Record::Ended {
                 step,
                 said,
@@ -433,6 +459,8 @@ impl Flow {
                     return;
                 };
                 let from = self.places.remove(at);
+                // (An approval it waited for was given, and it went on.)
+                (self.owed).retain(|notice| notice.waiting.as_deref() != Some(step.as_str()));
                 let said = from.said.unwrap_or_default();
                 let before = vec![(from.step, said.clone())];
                 for (nth, next) in to.iter().enumerate() {
@@ -444,7 +472,7 @@ impl Flow {
                 }
                 self.join();
                 if self.finished() {
-                    self.owe(None, said);
+                    self.owe(None, None, said);
                 }
             }
             Record::Stopped { step, why } => {
@@ -459,7 +487,9 @@ impl Flow {
                     }
                 }
                 let said = self.places[at].said().to_string();
-                self.owe(Some((step.clone(), why.clone())), said);
+                // (A stop is told instead of an approval it waited for.)
+                (self.owed).retain(|notice| notice.waiting.as_deref() != Some(step.as_str()));
+                self.owe(Some((step.clone(), why.clone())), None, said);
             }
             Record::Counted { step, users } => {
                 let stopped = |state: &State| matches!(state, State::Stopped(_));
@@ -480,6 +510,7 @@ impl Flow {
                 // (A stop that has been answered is no news any more.)
                 (self.owed).retain(|notice| {
                     (notice.stopped.as_ref()).is_none_or(|(stopped, _)| stopped != step)
+                        && notice.waiting.as_deref() != Some(step.as_str())
                 });
             }
             Record::Closed { name } => _ = self.closed.insert(name.clone()),
@@ -492,8 +523,8 @@ impl Flow {
     }
 
     /// Has the session that started the flow, where one did, to be told
-    /// that it stopped, or finished.
-    fn owe(&mut self, stopped: Option<(String, Why)>, said: String) {
+    /// that it stopped, that it waits for an approval, or that it finished.
+    fn owe(&mut self, stopped: Option<(String, Why)>, waiting: Option<String>, said: String) {
         if self.upstream.is_none() {
             return;
         }
@@ -501,6 +532,7 @@ impl Flow {
         self.owed.push(Notice {
             nth: self.notices,
             stopped,
+            waiting,
             said,
         });
     }
@@ -604,6 +636,12 @@ impl Flow {
     /// How many times `step` has been run.
     pub fn runs(&self, step: &str) -> u32 {
         self.runs.get(step).copied().unwrap_or_default()
+    }
+
+    /// Whether the session of `step` waiting for an approval has been noted
+    /// in this run of it ([`Record::Waiting`]).
+    pub fn waiting_noted(&self, step: &str) -> bool {
+        self.waiting.get(step) == Some(&self.runs(step))
     }
 
     /// What is to be done next, at each step it is at where anything is,
@@ -740,7 +778,7 @@ impl Flow {
         if criteria.is_empty() {
             criteria.insert(
                 DONE.to_string(),
-                "The session did what the step asked of it.".to_string(),
+                "The session did everything the step asked of it.".to_string(),
             );
         }
         criteria.insert(
@@ -751,13 +789,15 @@ impl Flow {
         );
         criteria.insert(
             UNEXPECTED.to_string(),
-            "Something the step did not foresee happened, and the session stopped without \
-             doing what it was asked."
+            "Something the step did not foresee happened, or the session stopped without \
+             doing everything it was asked."
                 .to_string(),
         );
         Question {
             instructions: "A session was asked to do one step of a flow, and its turn has \
-                           ended. Tell how the turn ended from what the session said last."
+                           ended. Tell how the turn ended from what the session said last. A \
+                           turn that ended having done only part of what the step asked of it \
+                           did not end as `done`."
                 .to_string(),
             state: json!({
                 "request": self.request,
@@ -867,6 +907,7 @@ mod tests {
         let expected = Notice {
             nth: 1,
             stopped: Some((start.clone(), Why::Asks)),
+            waiting: None,
             said: "which branch?".to_string(),
         };
         assert_eq!(owed, expected);
@@ -904,6 +945,77 @@ mod tests {
         told.push(Record::UpstreamEnded);
         assert_eq!(read(&told).owed(), None);
         assert_eq!(read(&told).upstream(), None);
+    }
+
+    #[test]
+    fn the_session_that_started_a_flow_is_told_when_a_step_waits_for_an_approval() {
+        let definition = Definition::from_toml(REVIEWED, &Declared::new()).expect("the flow");
+        let start = definition.start.clone();
+        let started = Record::Started {
+            definition,
+            request: String::new(),
+            directory: "/work".to_string(),
+            kept: Declared::new(),
+            upstream: Some("s0".to_string()),
+        };
+        // (As a log has them, which is all a flow resumed has.)
+        let read = |records: &[Record]| {
+            let lines = (records.iter()).map(|record| serde_json::to_string(record).unwrap());
+            let read = lines.map(|line| serde_json::from_str(&line).unwrap());
+            Flow::read("f1", read).expect("a flow")
+        };
+        let waiting = Record::Waiting {
+            step: start.clone(),
+        };
+        let records = [
+            started,
+            Record::Prompted {
+                step: start.clone(),
+            },
+            waiting.clone(),
+        ];
+        let flow = read(&records);
+        let owed = flow.owed().cloned().expect("a notice");
+        assert_eq!(
+            owed,
+            Notice {
+                nth: 1,
+                stopped: None,
+                waiting: Some(start.clone()),
+                said: String::new(),
+            }
+        );
+        assert!(flow.waiting_noted(&start));
+        // (A waiting noted in a run of the step is told once.)
+        let mut again = records.to_vec();
+        again.push(waiting);
+        assert_eq!(read(&again).owed().map(|notice| notice.nth), Some(1));
+        // Told, it is owed no more.
+        let mut told = records.to_vec();
+        told.push(Record::Told { notice: 1 });
+        assert_eq!(read(&told).owed(), None);
+        // A stop at the step is told instead of the approval it waited for.
+        let mut stopped = records.to_vec();
+        stopped.push(Record::Stopped {
+            step: start.clone(),
+            why: Why::Asks,
+        });
+        let flow = read(&stopped);
+        let owed = flow.owed().expect("a notice");
+        assert_eq!(
+            (owed.nth, owed.stopped.is_some(), owed.waiting.as_deref()),
+            (2, true, None)
+        );
+        // Going on from the step leaves an untold waiting behind.
+        let mut moved = records.to_vec();
+        moved.push(ended(&start, "ok"));
+        moved.push(Record::Moved {
+            step: start,
+            outcome: DONE.to_string(),
+            confidence: 1.0,
+            to: vec!["review".to_string()],
+        });
+        assert_eq!(read(&moved).owed(), None);
     }
 
     #[test]
@@ -1143,6 +1255,22 @@ mod tests {
         };
         let names: Vec<&str> = question.criteria.keys().map(String::as_str).collect();
         assert_eq!(names, ["asks", "done", "unexpected"]);
+        // (A turn that did only part of what the step asked is not `done`.)
+        assert!(
+            question.criteria[DONE].contains("everything"),
+            "{:?}",
+            question.criteria
+        );
+        assert!(
+            question.criteria[UNEXPECTED].contains("without doing everything"),
+            "{:?}",
+            question.criteria
+        );
+        assert!(
+            question.instructions.contains("only part"),
+            "{}",
+            question.instructions
+        );
     }
 
     #[test]

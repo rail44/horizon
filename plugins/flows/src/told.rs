@@ -40,6 +40,17 @@ enum Next {
 /// session is held meanwhile: one its person ends is not taken up again
 /// to be told.)
 pub async fn tell(running: Rc<Running>) {
+    tell_until(running, false).await;
+}
+
+/// [`tell`], once: what the session that started `running` is owed is told
+/// and the task ends. For a flow that has stopped for good, which will owe
+/// nothing more.
+pub async fn tell_once(running: Rc<Running>) {
+    tell_until(running, true).await;
+}
+
+async fn tell_until(running: Rc<Running>, once: bool) {
     let upstream = {
         let flow = running.flow.borrow();
         match flow.upstream() {
@@ -47,6 +58,9 @@ pub async fn tell(running: Rc<Running>) {
             _ => return,
         }
     };
+    if once && running.flow.borrow().owed().is_none() {
+        return;
+    }
     let session = match sessions::resume(upstream.clone()).await {
         Ok(Some(session)) => session,
         Ok(None) => {
@@ -87,7 +101,7 @@ pub async fn tell(running: Rc<Running>) {
             let flow = running.flow.borrow();
             match flow.owed() {
                 Some(notice) if rests.get() => Poll::Ready(Next::Tell(notice.clone())),
-                None if flow.finished() => Poll::Ready(Next::Done),
+                None if flow.finished() || once => Poll::Ready(Next::Done),
                 _ => Poll::Pending,
             }
         })
@@ -135,12 +149,16 @@ fn text(flow: &Flow, notice: &Notice) -> String {
             .to_string(),
     ];
     let title = shown::title(flow);
-    parts.push(match &notice.stopped {
-        Some((step, why)) => format!(
+    parts.push(match (&notice.stopped, &notice.waiting) {
+        (Some((step, why)), _) => format!(
             "The flow `{id}` ({title}) stopped at the step `{step}`: {}.",
             shown::why(why)
         ),
-        None => format!("The flow `{id}` ({title}) has finished."),
+        (None, Some(step)) => format!(
+            "The flow `{id}` ({title}) is waiting at the step `{step}`: its session waits for a \
+             person's approval, and goes on once one is given. No answer carries it on meanwhile."
+        ),
+        (None, None) => format!("The flow `{id}` ({title}) has finished."),
     });
     if !notice.said.trim().is_empty() {
         parts.push(format!(
@@ -157,6 +175,9 @@ fn text(flow: &Flow, notice: &Notice) -> String {
              and the flow goes on by how its turn ends; or leave it, where the answer is a \
              person's to give. `flow_status` tells how the flow stands."
         )),
+        None if notice.waiting.is_some() => {
+            parts.push("`flow_status` tells how the flow stands.".to_string());
+        }
         None => {}
     }
     parts.push(flow.notice_marker(notice));

@@ -82,7 +82,7 @@ mod flows {
         title = "Flow's Status",
         description = "Answer how a flow stands: the steps it is at, and why it stopped."
     )]
-    pub fn flow_status(flow: String) -> Result<String, String> {
+    pub async fn flow_status(flow: String) -> Result<String, String> {
         shown::status(&flow).map(|status| status.to_string())
     }
 
@@ -350,16 +350,33 @@ mod flows {
             })
         }
 
-        /// Gives the flow up: it is carried out no further, and the
-        /// sessions it started end, where they have not already. Those
-        /// kept across flows do not: it asks them no more.
+        /// Gives the flow up: it is carried out no further, the steps it
+        /// was at are recorded stopped, and the session that started it is
+        /// told, where one did. The sessions it started end, where they
+        /// have not already. Those kept across flows do not: it asks them
+        /// no more.
         async fn terminate(&self) {
             let Some(running) = running::running(&self.id) else {
                 return;
             };
             running.stop();
+            let under_way: Vec<String> = (running.flow.borrow().places().iter())
+                .filter(|place| place.stopped().is_none() && !place.joining())
+                .map(|place| place.step().to_string())
+                .collect();
+            for step in under_way {
+                running.note(Record::Stopped {
+                    step,
+                    why: Why::Failed {
+                        error: "the flow's session was ended".to_string(),
+                    },
+                });
+            }
             crate::kept::release_all(&self.id);
             drive::end_sessions(&running).await;
+            // (A job of its own: it keeps the extension while the session
+            // that started the flow is told, which may wait for its turn.)
+            horizon_ui::guest::job(crate::told::tell_once(running.clone()));
         }
     }
 

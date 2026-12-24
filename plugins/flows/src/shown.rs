@@ -191,6 +191,7 @@ pub fn text(id: &str) -> String {
             )),
             Record::Started { .. }
             | Record::Session { .. }
+            | Record::Waiting { .. }
             | Record::Ended { .. }
             | Record::Counted { .. }
             | Record::Closed { .. }
@@ -206,38 +207,78 @@ pub fn text(id: &str) -> String {
 
 /// How the flow `id` stands, as JSON, for the session that started it:
 /// the steps it is at, each with what it does there and what was said
-/// last, and what the flow's last turn ended with.
+/// last, and what the flow's last turn ended with. A flow nothing is
+/// carrying out any more, whose log has it under way, is recorded stopped
+/// and its session that started it told, where one did.
 pub fn status(id: &str) -> Result<Value, String> {
-    let running = running::running(id).ok_or("that flow is not being carried out")?;
-    let flow = running.flow.borrow();
+    if let Some(running) = running::running(id) {
+        let flow = running.flow.borrow();
+        let records = running.records.borrow();
+        return Ok(status_of(&flow, &records, Some(&running)));
+    }
+    // (Not carried out: its log may still tell of it.)
+    let not_carried = || "that flow is not being carried out".to_string();
+    let records = running::kept(id).map_err(|_| not_carried())?;
+    let flow = Flow::read(id, records.iter().cloned()).map_err(|_| not_carried())?;
+    let under_way =
+        (flow.places().iter()).any(|place| place.stopped().is_none() && !place.joining());
+    if under_way {
+        let running = running::stopped_unheld(
+            id,
+            "the flow is not being carried out: Horizon may have ended, or its session was \
+             ended",
+        )
+        .ok_or_else(not_carried)?;
+        let flow = running.flow.borrow();
+        let records = running.records.borrow();
+        return Ok(status_of(&flow, &records, Some(&running)));
+    }
+    Ok(status_of(&flow, &records, None))
+}
+
+/// `flow`, as its `records` tell of it, as [`status`] answers: `carried` is
+/// what carries it out, where something does.
+fn status_of(flow: &Flow, records: &[Record], carried: Option<&Running>) -> Value {
     let steps: Vec<Value> = (flow.places().iter())
         .map(|place| {
             let state = match place.stopped() {
                 Some(Why::Failed { .. }) => "failed",
                 Some(_) => "stopped",
-                None if place.joining() || running.waiting(place.step()).is_some() => "waiting",
-                None if running.approving(place.step()) => "waiting for an approval",
+                None if place.joining() => "waiting",
+                None if carried.is_some_and(|running| running.waiting(place.step()).is_some()) => {
+                    "waiting"
+                }
+                None if carried.is_some_and(|running| running.approving(place.step())) => {
+                    "waiting for an approval"
+                }
                 None => "under way",
+            };
+            let why = match carried {
+                Some(running) => doing(running, place),
+                None => match place.stopped() {
+                    Some(stopped) => Some(why(stopped)),
+                    None if place.joining() => Some("waits for the steps beside it".to_string()),
+                    None => None,
+                },
             };
             json!({
                 "step": place.step(),
                 "session": flow.definition().steps[place.step()].session,
                 "state": state,
-                "why": doing(&running, place),
+                "why": why,
                 "said": place.said(),
             })
         })
         .collect();
-    let records = running.records.borrow();
     let said = (records.iter().rev()).find_map(|record| match record {
         Record::Ended { said, .. } => Some(said.as_str()),
         _ => None,
     });
-    Ok(json!({
-        "flow": id,
+    json!({
+        "flow": flow.id(),
         "request": flow.request(),
         "finished": flow.finished(),
         "steps": steps,
         "said": said,
-    }))
+    })
 }

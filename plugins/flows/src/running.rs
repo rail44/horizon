@@ -19,17 +19,30 @@ thread_local! {
     /// The flows being carried out, by their ids.
     static FLOWS: RefCell<HashMap<String, Rc<Running>>> = RefCell::new(HashMap::new());
     /// How many times anything of any flow has changed, a signal: what
-    /// shows a flow follows it.
-    static CHANGED: (Accessor<u64>, Setter<u64>) = horizon_ui::signal(0);
+    /// shows a flow follows it. It is made under an owner of its own, with
+    /// none above it: it outlives every view that reads it.
+    static CHANGED: (Owner, Accessor<u64>, Setter<u64>) = {
+        let outer = Owner::current();
+        if let Some(outer) = &outer {
+            outer.clone().unset();
+        }
+        let owner = Owner::new();
+        let (changed, set) = owner.with(|| horizon_ui::signal(0));
+        owner.clone().unset();
+        if let Some(outer) = outer {
+            outer.set();
+        }
+        (owner, changed, set)
+    };
 }
 
 /// Follows the flows: what reads this is run again when one changes.
 pub fn follow() {
-    CHANGED.with(|(changed, _)| _ = changed.get());
+    CHANGED.with(|(_, changed, _)| _ = changed.get());
 }
 
 fn changed() {
-    CHANGED.with(|(changed, set)| set.set(changed.get_untracked() + 1));
+    CHANGED.with(|(_, changed, set)| set.set(changed.get_untracked() + 1));
 }
 
 /// A flow being carried out.
@@ -120,7 +133,17 @@ impl Running {
             true => !self.approving.borrow_mut().insert(step.to_string()),
             false => self.approving.borrow_mut().remove(step),
         };
-        if was != approving {
+        if was == approving {
+            return;
+        }
+        // (The session that started the flow is told once, in this run of
+        // the step, that its session waits for a person's approval.)
+        let noted = self.flow.borrow().waiting_noted(step);
+        if approving && !noted {
+            self.note(Record::Waiting {
+                step: step.to_string(),
+            });
+        } else {
             changed();
         }
     }
@@ -168,6 +191,21 @@ pub fn begin<F>(
 where
     F: Future<Output = ()> + 'static,
 {
+    let running = hold_new(id, records)?;
+    let owner = Owner::new();
+    let carried = carry(running.clone());
+    let told = crate::told::tell(running.clone());
+    owner.with(|| {
+        horizon_ui::guest::spawn(carried);
+        horizon_ui::guest::spawn(told);
+    });
+    *running.owner.borrow_mut() = Some(owner);
+    Ok(running)
+}
+
+/// The flow `records` tell of, held in [`FLOWS`] and carried out by
+/// nothing yet.
+fn hold_new(id: &str, records: Vec<Record>) -> Result<Rc<Running>, String> {
     let flow = Flow::read(id, records.iter().cloned())?;
     let running = Rc::new(Running {
         flow: RefCell::new(flow),
@@ -180,16 +218,38 @@ where
         owner: RefCell::new(None),
     });
     FLOWS.with_borrow_mut(|flows| flows.insert(id.to_string(), running.clone()));
-    let owner = Owner::new();
-    let carried = carry(running.clone());
-    let told = crate::told::tell(running.clone());
-    owner.with(|| {
-        horizon_ui::guest::spawn(carried);
-        horizon_ui::guest::spawn(told);
-    });
-    *running.owner.borrow_mut() = Some(owner);
     changed();
     Ok(running)
+}
+
+/// The flow `id` as its log has it, where nothing is carrying it out and
+/// its log has it under way: it is recorded stopped at every step it is
+/// at, with `why`, and the session that started it is told, where one did.
+/// None where there is no such flow, or it has finished or already
+/// stopped.
+pub fn stopped_unheld(id: &str, why: &str) -> Option<Rc<Running>> {
+    let records = kept(id).ok()?;
+    let flow = Flow::read(id, records.iter().cloned()).ok()?;
+    let under_way: Vec<String> = (flow.places().iter())
+        .filter(|place| place.stopped().is_none() && !place.joining())
+        .map(|place| place.step().to_string())
+        .collect();
+    if under_way.is_empty() {
+        return None;
+    }
+    let running = hold_new(id, records).ok()?;
+    for step in under_way {
+        running.note(Record::Stopped {
+            step,
+            why: Why::Failed {
+                error: why.to_string(),
+            },
+        });
+    }
+    // (A job of its own: it keeps the extension alive while the session
+    // that started the flow is told.)
+    horizon_ui::guest::job(crate::told::tell_once(running.clone()));
+    Some(running)
 }
 
 /// Where the flow `id`'s log is.

@@ -162,7 +162,20 @@ fn open_routed(
     routes: &str,
     decides: impl Fn(&Value, usize) -> (&'static str, f64) + Send + Sync + 'static,
 ) -> Opened {
-    let scratch_dir = support::scratch();
+    open_in(support::scratch(), kept, definition, routes, decides, None)
+}
+
+/// [`open_routed`] in `scratch_dir`, on `model` where one is given: a shell
+/// opened again on the workspace one left, as after Horizon ends and
+/// starts again.
+fn open_in(
+    scratch_dir: tempfile::TempDir,
+    kept: Kept,
+    definition: &str,
+    routes: &str,
+    decides: impl Fn(&Value, usize) -> (&'static str, f64) + Send + Sync + 'static,
+    model: Option<horizon_workspace::Workspace>,
+) -> Opened {
     let scratch = scratch_dir.path().to_path_buf();
     let project = scratch.join("project");
     let config_file = scratch.join("config").join("config.toml");
@@ -298,6 +311,7 @@ fn open_routed(
             starter: Some(Arc::new(horizon::process::Starter::default())),
             fetcher: Some(fetcher),
             config,
+            model: model.unwrap_or_else(horizon_workspace::Workspace::mvp),
             ..Opening::default()
         },
     );
@@ -838,6 +852,57 @@ fn a_flow_is_carried_on_from_its_log() {
             "moved", "closed", "closed"
         ]
     );
+}
+
+/// A flow under way, its step's session waiting for an approval, is carried
+/// on from its log after Horizon ends and starts again: the workspace keeps
+/// its session, the flow is carried out again, and the approval given in
+/// the new run carries it on.
+#[test]
+fn a_flow_under_way_comes_back_after_a_restart() {
+    let asks = REVIEWED.replace("prompt = \"Write the change.\"", "prompt = \"ask\"");
+    let opened = open(Kept::InProject, &asks, passing);
+    // (Started as `flow_start` starts one: in a tab of its own, not brought
+    // to the front.)
+    let mut named = opened.new_flow(&["reviewed"], json!({ "prompt": "" }));
+    named["activate"] = json!(false);
+    let answer = opened.answered("new", named);
+    let EnvelopeBody::Ok {
+        session_id: Some(named),
+    } = answer
+    else {
+        panic!("{answer:?}");
+    };
+    let session = SessionId::from_uuid(uuid::Uuid::parse_str(&named).unwrap());
+    opened.until_summary(session, "the approval asked for", |hosted, _| {
+        hosted.attention.is_some()
+    });
+    let writer = opened.session_of(session, "writer");
+    let saved = opened.model(|model| model.to_persisted_json().unwrap());
+    let Opened {
+        app,
+        shell: _,
+        scratch: _,
+        asked: _,
+        _scratch,
+    } = opened;
+    drop(app);
+    // (The agent the new run starts lists the session the flow asked, as
+    // the real one lists the sessions it kept.)
+    // SAFETY: nextest runs each test in a process of its own.
+    unsafe { std::env::set_var("HORIZON_SCRIPTED_SESSION", &writer) };
+    let model = horizon_workspace::Workspace::from_persisted_json(&saved).unwrap();
+    let opened = open_in(_scratch, Kept::InProject, &asks, "", passing, Some(model));
+    // The workspace still has the flow's session, and the flow is carried
+    // on from its log.
+    let (hosted, _) = opened.until_summary(session, "the approval asked for again", |hosted, _| {
+        hosted.attention.is_some()
+    });
+    assert_eq!(hosted.state, "write");
+    assert_eq!(hosted.attention, Some(Attention::Input));
+    let answer = opened.run("agent", "approve", &[&writer, "call-1000"]);
+    std::assert_matches!(answer, EnvelopeBody::Answered { .. }, "{answer:?}");
+    opened.until_doing(session, "finished");
 }
 
 /// A record cut short as Horizon ended is taken out of the log: those
@@ -2004,4 +2069,136 @@ fn a_flow_goes_on_without_the_session_that_started_it() {
     opened.settle();
     assert_eq!(opened.told().len(), 1);
     assert!(opened.requests("session/resume").is_empty());
+}
+
+/// A step whose session waits for a person's approval tells the session
+/// that started the flow once, so that it knows why nothing moves; the
+/// flow goes on once the approval is given, and the end is told.
+#[test]
+fn a_flow_tells_the_session_that_started_it_that_a_step_waits_for_an_approval() {
+    let asks = REVIEWED.replace("prompt = \"Write the change.\"", "prompt = \"ask\"");
+    let opened = open(Kept::InProject, &asks, passing);
+    let (_, token) = opened.upstream(&[], "hello");
+    let session = opened.started_by(&token);
+    let flow = session.as_uuid().to_string();
+    opened.until("told of the approval waited for", || {
+        opened.told().len() == 1
+    });
+    let told = opened.told().remove(0);
+    for part in [
+        "No person wrote it",
+        "is waiting at the step `write`: its session waits for a person's approval",
+        "`flow_status` tells how the flow stands.",
+        &format!("(flow {flow} notice #1)"),
+    ] {
+        assert!(told.contains(part), "{part}: {told}");
+    }
+    assert!(!told.contains("flow_answer"), "{told}");
+    opened.until("the waiting noted", || {
+        (opened.log(session).iter()).any(|record| record["record"] == "waiting")
+    });
+    opened.until("the notice kept", || opened.told_notices(session) == [1]);
+    // (Letting go of the flow and keeping it again does not tell it again.)
+    opened.shell.let_go_of_hosted(session);
+    opened.until("let go of", || !opened.shell.keeps_hosted(session));
+    opened.shell.keep_hosted("flows", session);
+    opened.until("kept again", || opened.shell.keeps_hosted(session));
+    opened.until_summary(session, "the approval asked for again", |hosted, _| {
+        hosted.attention.is_some()
+    });
+    opened.settle();
+    assert_eq!(opened.told().len(), 1, "{:?}", opened.told());
+    // Approved, the flow goes on and finishes, and the end is told.
+    let writer = opened.session_of(session, "writer");
+    let answer = opened.run("agent", "approve", &[&writer, "call-1000"]);
+    std::assert_matches!(answer, EnvelopeBody::Answered { .. }, "{answer:?}");
+    opened.until_doing(session, "finished");
+    opened.until("told of the end", || opened.told().len() == 2);
+    let told = opened.told().remove(1);
+    assert!(told.contains("has finished."), "{told}");
+}
+
+/// A flow under way whose session the workspace ends is recorded stopped
+/// with why, and the session that started it is told, instead of vanishing.
+#[test]
+fn a_flow_ended_by_its_session_is_recorded_stopped_and_told() {
+    let asks = REVIEWED.replace("prompt = \"Write the change.\"", "prompt = \"ask\"");
+    let opened = open(Kept::InProject, &asks, passing);
+    let (_, token) = opened.upstream(&[], "hello");
+    let session = opened.started_by(&token);
+    let flow = session.as_uuid().to_string();
+    opened.until_summary(session, "the approval asked for", |hosted, _| {
+        hosted.attention.is_some()
+    });
+    opened.until("told of the approval", || opened.told().len() == 1);
+    let _ = opened.told().remove(0);
+    opened.until("the notice kept", || opened.told_notices(session) == [1]);
+    opened.shell.terminate_hosted(session);
+    opened.until("let go of", || !opened.shell.keeps_hosted(session));
+    opened.until("told of the stop", || opened.told().len() == 2);
+    let told = opened.told().remove(1);
+    for part in [
+        "stopped at the step `write`: the flow's session was ended",
+        "It cannot be answered",
+        &format!("(flow {flow} notice #2)"),
+    ] {
+        assert!(told.contains(part), "{part}: {told}");
+    }
+    opened.until("the stop kept", || {
+        (opened.log(session).iter()).any(|record| record["record"] == "stopped")
+    });
+    let status = opened.status(&flow);
+    assert_eq!(status["steps"][0]["state"], "failed", "{status}");
+    assert_eq!(
+        status["steps"][0]["why"], "the flow's session was ended",
+        "{status}"
+    );
+}
+
+/// A flow under way in its log that nothing carries out (as when Horizon
+/// ended and the flow's session did not come back) is recorded stopped and
+/// the session that started it is told the next time it is asked of,
+/// instead of vanishing.
+#[test]
+fn a_flow_nothing_carries_out_is_recorded_stopped_and_told() {
+    let opened = open(Kept::InProject, REVIEWED, passing);
+    let (upstream, _) = opened.upstream(&[], "hello");
+    let flow = SessionId::new();
+    let mut started = opened.start_of(REVIEWED);
+    started["upstream"] = json!(upstream.as_uuid().to_string());
+    let records = [
+        started,
+        json!({ "record": "prompted", "step": "write" }),
+        json!({
+            "record": "session", "name": "writer",
+            "id": uuid::Uuid::new_v4().to_string(),
+        }),
+    ];
+    let log: String = records.iter().map(|record| format!("{record}\n")).collect();
+    opened.write_log(flow, log.as_bytes());
+    let flow = flow.as_uuid().to_string();
+    let status = opened.status(&flow);
+    assert_eq!(status["steps"][0]["step"], "write");
+    assert_eq!(status["steps"][0]["state"], "failed", "{status}");
+    let why = status["steps"][0]["why"].as_str().unwrap_or_default();
+    assert!(why.contains("not being carried out"), "{why}");
+    opened.until("told of the stop", || opened.told().len() == 1);
+    let told = opened.told().remove(0);
+    for part in [
+        "stopped at the step `write`: the flow is not being carried out",
+        "It cannot be answered",
+    ] {
+        assert!(told.contains(part), "{part}: {told}");
+    }
+    // (Asked again, it is stopped already: nothing more is recorded or told.)
+    let again = opened.status(&flow);
+    assert_eq!(again["steps"][0]["state"], "failed", "{again}");
+    opened.settle();
+    assert_eq!(opened.told().len(), 1, "{:?}", opened.told());
+    let stops = (opened
+        .log(SessionId::from_uuid(uuid::Uuid::parse_str(&flow).unwrap()))
+        .into_iter())
+    .filter(|record| record["record"] == "stopped")
+    .count();
+    assert_eq!(stops, 1);
 }
