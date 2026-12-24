@@ -130,7 +130,7 @@ fn the_continuation_check_runs_with_a_decision_model_unless_turned_off_or_on_a_c
 }
 
 #[test]
-fn the_continuation_check_does_not_run_while_background_work_runs() {
+fn the_continuation_check_is_built_even_while_background_work_runs() {
     use crate::record::State;
     use crate::tools::jobs::Kept;
 
@@ -148,7 +148,7 @@ fn the_continuation_check_does_not_run_while_background_work_runs() {
             },
         ))
         .unwrap();
-    assert!(continuation::step(&turn(&job, &with)).is_none());
+    assert!(continuation::step(&turn(&job, &with)).is_some());
 
     let task_dir = tempfile::tempdir().unwrap();
     let task = store(task_dir.path(), record(task_dir.path(), false, &[]));
@@ -161,7 +161,7 @@ fn the_continuation_check_does_not_run_while_background_work_runs() {
             },
         ))
         .unwrap();
-    assert!(continuation::step(&turn(&task, &with)).is_none());
+    assert!(continuation::step(&turn(&task, &with)).is_some());
 }
 
 #[test]

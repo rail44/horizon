@@ -309,11 +309,11 @@ fn question(model: &str, request: &str, reply: &str, calls: usize, so_far: usize
 }
 
 /// Its step for `turn`: when there is a decision model, the check is on,
-/// the session is not a task's child, which does not go on past a reply of
-/// its own, and no background work it started is running.
+/// and the session is not a task's child, which does not go on past a
+/// reply of its own.
 pub(crate) fn step<'a>(turn: &crate::assembly::Turn<'a>) -> Option<crate::assembly::TurnStep<'a>> {
     let decisions = turn.run.decisions.clone()?;
-    if !on(&turn.folded, true) || turn.is_child() || waiting_for_background(&turn.folded) {
+    if !on(&turn.folded, true) || turn.is_child() {
         return None;
     }
     Some(oi_kit_agent::machine::Step::Operation(Arc::new(
@@ -385,23 +385,28 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_check_does_not_ask_the_decision_model_while_a_job_runs() {
-        let dir = tempfile::tempdir().unwrap();
-        let record = record_with_jobs(
-            dir.path(),
-            &[Kept::JobStarted {
+    async fn the_check_does_not_ask_the_decision_model_while_background_work_runs() {
+        for kept in [
+            Kept::JobStarted {
                 job: "job_1".to_string(),
                 command: "cargo test".to_string(),
                 log: "/tmp/job_1.log".to_string(),
-            }],
-        );
-        let conversation = fold(&record.lines().unwrap()).conversation;
-        let continuation =
-            Continuation::new(Arc::new(Decisions::for_test())).with_record(record.clone());
-        let (events, _heard) = tokio::sync::mpsc::unbounded_channel();
-        let emit = Emitter::new(events, CancellationToken::new());
-        let result: OperationResult<Effect> =
-            continuation.run(&(), &conversation, &emit).await.unwrap();
-        assert!(matches!(result, OperationResult::NotApplicable));
+            },
+            Kept::TaskStarted {
+                task: "child".to_string(),
+                description: "check".to_string(),
+            },
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let record = record_with_jobs(dir.path(), &[kept]);
+            let conversation = fold(&record.lines().unwrap()).conversation;
+            let continuation =
+                Continuation::new(Arc::new(Decisions::for_test())).with_record(record.clone());
+            let (events, _heard) = tokio::sync::mpsc::unbounded_channel();
+            let emit = Emitter::new(events, CancellationToken::new());
+            let result: OperationResult<Effect> =
+                continuation.run(&(), &conversation, &emit).await.unwrap();
+            assert!(matches!(result, OperationResult::NotApplicable));
+        }
     }
 }
