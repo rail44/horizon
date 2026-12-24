@@ -85,6 +85,7 @@ pub(crate) fn steps<'a>(turn: &Turn<'a>) -> Vec<TurnStep<'a>> {
             &root,
             run.model.window.clone(),
         )))),
+        Some(Step::Operation(Arc::new(turn::Environment))),
         skills::step(turn),
         Some(Step::Operation(
             Arc::new(UnhandledToolCallsOperation::new()),

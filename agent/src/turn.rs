@@ -11,7 +11,9 @@ use oi_kit_agent::inference::{
     InferenceEffect, InferenceRequestPreparer, InferenceRunner, PreparedInferenceRequest,
 };
 use oi_kit_agent::machine::{EffectHandler, MachineSession, SessionLoader, StateMachine, Step};
-use oi_kit_agent::operation::{ConversationEffect, Emitter, InferenceInput, MachineEffect};
+use oi_kit_agent::operation::{
+    ConversationEffect, Emitter, InferenceInput, MachineEffect, Operation,
+};
 use oi_kit_provider_types::conversation::Conversation;
 use oi_kit_provider_types::conversation::message::{Message, MessageContent};
 use oi_kit_provider_types::conversation::token_usage::ProviderUsage;
@@ -380,19 +382,21 @@ fn requesting(recorded: &Conversation, pass: &Conversation, tool_call_id: &str) 
         .and_then(|message| message.id.clone())
 }
 
+/// The `environment` section of a session working in `root`.
+pub(crate) fn environment_section(root: &Path) -> String {
+    format!(
+        "Working directory: {}\nOperating system: {}",
+        root.display(),
+        std::env::consts::OS
+    )
+}
+
 /// The sections a session's system prompt starts with: who the agent is,
 /// and where it was started.
 pub(crate) fn first_sections(cwd: &Path) -> Vec<Section> {
     [
         ("identity", "You are a coding agent.".to_string()),
-        (
-            "environment",
-            format!(
-                "Working directory: {}\nOperating system: {}",
-                cwd.display(),
-                std::env::consts::OS
-            ),
-        ),
+        ("environment", environment_section(cwd)),
     ]
     .into_iter()
     .map(|(name, text)| Section {
@@ -400,6 +404,33 @@ pub(crate) fn first_sections(cwd: &Path) -> Vec<Section> {
         text: Some(text),
     })
     .collect()
+}
+
+/// The `environment` section as the session's working root is now: when
+/// `worktree_enter` moves the session, the next request says where its
+/// commands run.
+pub(crate) struct Environment;
+
+#[async_trait]
+impl<S, E> Operation<S, E> for Environment
+where
+    S: HasPlace + Send + Sync + 'static,
+    E: Send + 'static,
+{
+    fn name(&self) -> &'static str {
+        "environment"
+    }
+
+    async fn prompt_parts(
+        &self,
+        session: &S,
+        _conversation: &Conversation,
+    ) -> Result<Vec<(String, String)>> {
+        Ok(vec![(
+            "environment".to_string(),
+            environment_section(session.place().root()),
+        )])
+    }
 }
 
 /// Sends the system prompt the record holds, after recording the sections

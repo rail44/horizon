@@ -1894,6 +1894,50 @@ fn a_session_asks_to_write_its_primary_checkout_and_writes_freely_in_a_worktree_
 }
 
 #[test]
+fn after_entering_a_worktree_the_system_prompt_says_the_session_works_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = repository(dir.path());
+    let (url, bodies) = serve_script(vec![
+        Reply::Call("call_enter", "worktree_enter", json!({})),
+        Reply::Text(&["done"]),
+    ]);
+    configure(dir.path(), &url);
+    let mut agent = Agent::start(dir.path(), Some("key"));
+    let mut heard = Vec::new();
+    agent.ask(
+        "initialize",
+        json!({ "protocolVersion": 2, "info": { "name": "test", "version": "0" } }),
+        &mut heard,
+    );
+    let started = agent.ask(
+        "session/new",
+        json!({ "cwd": repo, "mcpServers": [] }),
+        &mut heard,
+    );
+    let session = started["sessionId"].as_str().unwrap().to_string();
+    prompt(&mut agent, &session, "go", &mut heard);
+    let entered = tool_call(&heard, "call_enter", "completed").expect("the worktree was entered");
+    let root = PathBuf::from(entered["rawOutput"]["root"].as_str().unwrap());
+    let sent: Vec<Value> = bodies.try_iter().collect();
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert!(
+        sent[0]
+            .to_string()
+            .contains(&format!("Working directory: {}", repo.display())),
+        "{}",
+        sent[0]
+    );
+    assert!(
+        sent[1]
+            .to_string()
+            .contains(&format!("Working directory: {}", root.display())),
+        "{}",
+        sent[1]
+    );
+    assert!(agent.end().success());
+}
+
+#[test]
 fn a_worktree_that_holds_no_work_goes_with_its_session() {
     let dir = tempfile::tempdir().unwrap();
     let repo = repository(dir.path());

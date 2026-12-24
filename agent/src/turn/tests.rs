@@ -74,11 +74,12 @@ impl Provider for Answering {
 async fn a_turn_answers_the_recorded_conversation_with_the_recorded_prompt_and_records_the_answer()
 {
     let dir = tempfile::tempdir().unwrap();
-    let record = Record::create(dir.path(), "s", Path::new("/work")).unwrap();
+    let cwd = dir.path().canonicalize().unwrap();
+    let record = Record::create(dir.path(), "s", &cwd).unwrap();
     record
         .append([
             Entry::Prompt {
-                sections: first_sections(Path::new("/work")),
+                sections: first_sections(&cwd),
             },
             Entry::Message {
                 message: Message::user().with_text("hello").with_id("q"),
@@ -98,8 +99,8 @@ async fn a_turn_answers_the_recorded_conversation_with_the_recorded_prompt_and_r
         "s",
         record.clone(),
         crate::tools::place::Places::for_test(dir.path()),
-        dir.path(),
-        assembly::data(&record, dir.path()),
+        &cwd,
+        assembly::data(&record, &cwd),
         None,
     );
     let (events, mut heard) = tokio::sync::mpsc::unbounded_channel();
@@ -133,7 +134,7 @@ async fn a_turn_answers_the_recorded_conversation_with_the_recorded_prompt_and_r
         systems[0]
     );
     assert!(
-        systems[0].contains("Working directory: /work"),
+        systems[0].contains(&format!("Working directory: {}", cwd.display())),
         "{}",
         systems[0]
     );
@@ -146,6 +147,98 @@ async fn a_turn_answers_the_recorded_conversation_with_the_recorded_prompt_and_r
         }
     }
     assert_eq!(streamed, ["hi there"]);
+}
+
+#[tokio::test]
+async fn the_environment_section_follows_the_worktree_the_session_entered() {
+    let dir = tempfile::tempdir().unwrap();
+    let started = dir.path().join("started");
+    let worktree = dir.path().join("worktree");
+    std::fs::create_dir_all(&started).unwrap();
+    std::fs::create_dir_all(&worktree).unwrap();
+    let started = started.canonicalize().unwrap();
+    let worktree = worktree.canonicalize().unwrap();
+    let record = Record::create(dir.path(), "s", &started).unwrap();
+    let entered = crate::tools::worktree::Entered {
+        root: worktree.clone(),
+        worktree: worktree.clone(),
+        branch: "horizon/test".to_string(),
+        base: "0000000".to_string(),
+        copied: Vec::new(),
+    };
+    let enter = CallToolRequestParams::new("worktree_enter");
+    let mut enter_result = CallToolResult::success(Vec::new());
+    enter_result.structured_content = Some(serde_json::to_value(&entered).unwrap());
+    record
+        .append([
+            Entry::Prompt {
+                sections: first_sections(&started),
+            },
+            Entry::Message {
+                message: Message::assistant()
+                    .with_tool_request("enter", Ok(enter))
+                    .with_id("ask-enter"),
+            },
+            Entry::Message {
+                message: Message::user()
+                    .with_tool_response("enter", Ok(enter_result))
+                    .with_id("got-enter"),
+            },
+            Entry::Message {
+                message: Message::user().with_text("go").with_id("q"),
+            },
+        ])
+        .unwrap();
+    let provider = Arc::new(Answering {
+        answer: "done",
+        systems: Mutex::default(),
+    });
+    let model = Model {
+        provider: provider.clone(),
+        config: ModelConfig::new("m"),
+        window: Arc::new(crate::context::Window::known(None)),
+    };
+    let store = Store::new(
+        "s",
+        record.clone(),
+        crate::tools::place::Places::for_test(dir.path()),
+        &started,
+        assembly::data(&record, &started),
+        None,
+    );
+    let (events, _heard) = tokio::sync::mpsc::unbounded_channel();
+    let cancel = CancellationToken::new();
+    let emit = Emitter::new(events, cancel.clone());
+    let run = Run {
+        model,
+        decisions: None,
+        tasks: None,
+        context: crate::config::Context::default(),
+        services: crate::Services::default(),
+        show: Arc::new(|_| {}),
+    };
+    super::run(&store, &run, cancel, &emit).await.unwrap();
+    let systems = provider.systems.lock().unwrap().clone();
+    assert_eq!(systems.len(), 1);
+    assert!(
+        systems[0].contains(&format!("Working directory: {}", worktree.display())),
+        "{}",
+        systems[0]
+    );
+    assert!(
+        !systems[0].contains(&format!("Working directory: {}", started.display())),
+        "{}",
+        systems[0]
+    );
+    // The record holds the section the request was sent with.
+    let folded = fold(&record.lines().unwrap());
+    assert!(
+        folded
+            .sections
+            .contains(&("environment".to_string(), environment_section(&worktree))),
+        "{:?}",
+        folded.sections
+    );
 }
 
 #[test]
