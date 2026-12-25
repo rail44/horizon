@@ -117,21 +117,24 @@ of Git; preserve confirmed decisions in the relevant design document.
 Use the checked-in scope for the current non-board work:
 
 ```sh
-uv run --locked --script scripts/refactor-audit/run.py scan --config scripts/refactor-audit/profiles/non-board.json --reviews scripts/refactor-audit/reviews.json
+uv run --locked --script scripts/refactor-audit/run.py scan --config scripts/refactor-audit/profiles/non-board.json --reviews target/refactor-audit/reviews.json
 ```
+
+The review ledger is a working file like the reports: keep it under
+`target/refactor-audit/` rather than in the repository.
 
 Optional `exclude_nodes` entries contain `files` globs, a Tree-sitter Rust
 `query` capturing complete syntax nodes as `@exclude`, and a `reason`.
 The scanner masks those bytes before every analyzer and records source ranges,
 reasons, and hashes. Invalid queries or broken syntax fail the scan. The
-non-board profile excludes board files, named board functions, and board-only
-command arms. Shared functions and macro declarations can still contain board
-wiring; inspect those boundaries and keep their board behavior outside edits.
+non-board profile excludes board files and named board functions. Shared
+functions and macro declarations can still contain board wiring; inspect
+those boundaries and keep their board behavior outside edits.
 
 Record a judgment after following its callers, callees, and tests:
 
 ```sh
-uv run --locked --script scripts/refactor-audit/run.py record BEFORE/report.json --file src/terminal/glyphs.rs --name box_draw_geometry --decision preserve --reason 'The branches describe distinct glyph geometry.' --related src/terminal/mod.rs --output scripts/refactor-audit/reviews.json
+uv run --locked --script scripts/refactor-audit/run.py record BEFORE/report.json --file src/terminal/glyphs.rs --name box_draw_geometry --decision preserve --reason 'The branches describe distinct glyph geometry.' --related src/terminal/mod.rs --output target/refactor-audit/reviews.json
 ```
 
 Use `--owner TYPE` for methods and, when needed, `--variant` with the exact
