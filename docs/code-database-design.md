@@ -49,7 +49,7 @@ Consequences:
 | Layer | Decision | Record |
 | --- | --- | --- |
 | Extension route | Rust on the DuckDB C API v2 (official `extension-template-rs`, `duckdb-neo`), binaries pinned to one DuckDB release (2.0.0 when accepted, 2.0.1 since 2026-11-27); accepted 2026-10-24 | [extension options](research/duckdb-extension-options-2026-10-24.md) |
-| Placement | `duckdb-ext/`, a Cargo sub-workspace of this repository excluded from the root workspace (like `preview-plugin/`) | `duckdb-ext/README.md` |
+| Placement | `duckdb-ext/`, a Cargo sub-workspace of this repository excluded from the root workspace (the root excludes `duckdb-ext`, `agent` and `plugins/web/engine`) | `duckdb-ext/README.md` |
 | Git facts | Own extension `git_history` (`git_commits`, `git_file_changes`, `git_hunks`) on gitoxide; chosen over libgit2 plus ported git logic (GPL) after measuring parity with `git log`: commits and file changes exact, `-U0` hunk placement differs in about 0.4 % of rows with no effect found on unit attribution | [gix record](research/gix-parity-2026-10-24.md) |
 | Syntax facts | The community extension `sitting_duck` (`read_ast`): its node rows matched an independent tree-sitter parse of all 515 Rust files exactly, and SQL views over them reproduced the reference units and tags exactly | [evaluation](research/sitting-duck-evaluation-2026-10-24.md) |
 | Clone facts | jscpd's JSON report read with the core `read_json` (no extension) | — |

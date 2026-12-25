@@ -43,8 +43,9 @@ code-db limits REPO [--json]             # the limits the loading would set
   `REPO/target/code-db/jscpd/{exact,normalized}`, then `rust-analyzer scip` once per Cargo
   workspace: every directory whose tracked `Cargo.toml` declares `[workspace]` (or a
   `[workspace.…]` table) and holds a source file, the repository root included. A
-  workspace nested in another is indexed on its own (here `duckdb-ext/`,
-  `duckdb-ext/code-db/`, `duckdb-ext/host-check/` and `preview-plugin/` beside the root).
+  workspace nested in another is indexed on its own (here `agent/`, `duckdb-ext/`,
+  `duckdb-ext/code-db/`, `duckdb-ext/host-check/` and `plugins/web/engine/` beside the
+  root).
   Then `scip-go index` (`SCIP_GO`, default `scip-go` on `PATH`) over the Go modules:
   every directory with a tracked `go.mod` that holds a `.go` source file; a module nested
   in another is its own module (Go's `./...` leaves it out of the outer one). The modules
