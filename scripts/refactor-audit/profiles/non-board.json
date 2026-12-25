@@ -15,11 +15,7 @@
     "**/vendor/**",
     "**/generated/**",
     "scripts/refactor-audit/fixtures/**",
-    "src/board_pane.rs",
-    "src/board_pane/**",
     "crates/horizon-board/**",
-    "crates/horizon-logd/**",
-    "crates/horizon-agentd/src/board_flow/**",
     "**/board.rs",
     "**/board/**"
   ],
@@ -57,13 +53,6 @@
       ],
       "query": "((function_item name: (identifier) @name) @exclude (#match? @name \"(^|_)board(_|$)\"))",
       "reason": "Board-specific functions are maintained in a separate workstream."
-    },
-    {
-      "files": [
-        "src/workspace/commands.rs"
-      ],
-      "query": "((match_arm pattern: (_) @pattern) @exclude (#match? @pattern \"CommandId::[A-Za-z]*Board\"))",
-      "reason": "Board-only command dispatch remains outside this review."
     }
   ]
 }
