@@ -3,7 +3,8 @@
 DuckDB extensions for the code database (a repository's current tree as
 language-independent tables, queried in SQL; `sql/README.md`), written in Rust.
 This directory is a Cargo workspace of its own (own `Cargo.lock`, own
-`target/`), excluded from the root workspace like `preview-plugin/`. The
+`target/`), excluded from the root workspace (with `agent/` and
+`plugins/web/engine/`). The
 root quality gate does not read it; `./check.sh` is its gate.
 
 | Crate | Output |
