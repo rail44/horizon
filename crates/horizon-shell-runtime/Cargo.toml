@@ -10,19 +10,15 @@ license = "MIT"
 # agent's client is the agent extension's.)
 [dependencies]
 crossbeam-channel = "0.5"
-futures = "0.3"
 horizon-control = { path = "../horizon-control" }
 horizon-terminal-core = { path = "../horizon-terminal-core" }
 horizon-wire = { path = "../horizon-wire" }
 horizon-workspace = { path = "../horizon-workspace" }
 # The login shell, from the password database (`login_shell`).
 nix = { version = "0.32", default-features = false, features = ["user"] }
-log = "0.4"
 remoc = { workspace = true }
-serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tokio = { version = "1.52", features = ["rt", "net", "io-util", "time", "macros", "process"] }
-tokio-util = { version = "0.7", features = ["compat"] }
 uuid = { version = "1.18", features = ["v4", "v5", "serde"] }
 
 [dev-dependencies]

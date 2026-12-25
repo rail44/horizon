@@ -116,7 +116,6 @@ horizon-components = { path = "crates/horizon-components" }
 horizon-drawing = { path = "crates/horizon-drawing" }
 horizon-workspace = { path = "crates/horizon-workspace" }
 keyboard-types = "0.8"
-pulldown-cmark = "0.13"
 horizon-theme-css = { path = "crates/horizon-theme-css" }
 horizon-config = { path = "crates/horizon-config" }
 horizon-cli = { path = "crates/horizon-cli" }
@@ -166,7 +165,6 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tokio = { version = "1.52", features = ["rt", "net", "time", "macros", "io-util", "sync"] }
 termwiz = { version = "0.23.3", features = ["use_serde"] }
-unicode-width = "0.2"
 toml = { version = "1", features = ["preserve_order"] }
 toml_edit = "0.25"
 # What an extension fetches, over https (`src/fetch.rs`).
